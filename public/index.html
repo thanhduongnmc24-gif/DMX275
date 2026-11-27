@@ -7,13 +7,26 @@
 
   <!-- Cấu hình PWA cho iOS & Android -->
   <link rel="manifest" href="/manifest.json" />
-  <meta name="theme-color" content="#1659e8" />
+  <meta name="theme-color" id="meta-theme-color" content="#1659e8" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="DMX275" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
 
   <link rel="stylesheet" href="/styles.css" />
+  <script>
+    // Áp dụng giao diện đã lưu ngay trước khi vẽ trang để không bị chớp màu
+    (function () {
+      try {
+        var t = localStorage.getItem('dmx275_theme');
+        if (t === 'dark-neon') {
+          document.documentElement.setAttribute('data-theme', 'dark-neon');
+          var m = document.getElementById('meta-theme-color');
+          if (m) m.setAttribute('content', '#14174a');
+        }
+      } catch (e) {}
+    })();
+  </script>
 </head>
 <body>
   <!-- Màn hình đăng nhập -->
@@ -96,11 +109,11 @@
           <span>Xuất file CSV</span>
         </button>
 
-        <button class="drawer-item" data-nav="password" id="nav-password">
+        <button class="drawer-item" data-nav="settings" id="nav-settings">
           <svg class="drawer-icon" viewBox="0 0 24 24" fill="currentColor">
             <path d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.49.49 0 0 0-.49-.42h-3.84a.49.49 0 0 0-.49.42l-.36 2.54c-.58.23-1.12.54-1.62.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.84a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.6.22l2.39-.96c.5.4 1.04.71 1.62.94l.36 2.54c.05.24.25.42.49.42h3.84c.24 0 .44-.18.49-.42l.36-2.54c.58-.23 1.12-.54 1.62-.94l2.39.96c.22.08.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/>
           </svg>
-          <span>Đổi mật khẩu</span>
+          <span>Cài đặt</span>
         </button>
 
         <button class="drawer-item hidden" data-nav="admin" id="nav-admin">
@@ -176,7 +189,10 @@
               <h3>Dung lượng lưu trữ ảnh (Cloudflare R2)</h3>
               <p class="muted">Tự động xóa ảnh cũ nhất khi vượt 2 GB (dọn về ~1.8 GB).</p>
             </div>
-            <button id="btn-prune-r2" class="btn btn-ghost btn-sm">Kiểm tra &amp; Dọn ngay</button>
+            <div class="admin-head-btns">
+              <button id="btn-open-change-pass" class="btn btn-ghost btn-sm">Đổi mật khẩu</button>
+              <button id="btn-prune-r2" class="btn btn-ghost btn-sm">Kiểm tra &amp; Dọn ngay</button>
+            </div>
           </div>
           <div class="storage-stats">
             <div class="stat-box">
@@ -311,12 +327,54 @@
     </div>
   </div>
 
-  <!-- Modal: Đổi mật khẩu -->
+  <!-- Modal: Cài đặt giao diện -->
+  <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close="settings-modal"></div>
+    <div class="modal-dialog modal-sm">
+      <div class="modal-head">
+        <h3>Cài đặt giao diện</h3>
+        <button class="icon-btn" data-close="settings-modal" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted" style="margin-top:0">Chọn 1 trong 2 giao diện hiển thị (tự lưu trên thiết bị này):</p>
+        <div class="theme-picker">
+          <button type="button" class="theme-option" data-theme-choice="light" id="theme-opt-light">
+            <div class="theme-swatch theme-swatch-light">
+              <span class="swatch-bar"></span>
+              <span class="swatch-line"></span>
+              <span class="swatch-line short"></span>
+            </div>
+            <div class="theme-option-info">
+              <strong>Giao diện Sáng (Mặc định)</strong>
+              <span>Nền sáng, thanh xanh dương – vàng</span>
+            </div>
+          </button>
+
+          <button type="button" class="theme-option" data-theme-choice="dark-neon" id="theme-opt-dark">
+            <div class="theme-swatch theme-swatch-neon">
+              <span class="swatch-bar"></span>
+              <span class="swatch-line"></span>
+              <span class="swatch-line short"></span>
+            </div>
+            <div class="theme-option-info">
+              <strong>Giao diện Tối Neon</strong>
+              <span>Nền xanh tím đậm, nhấn vàng – cyan – hồng</span>
+            </div>
+          </button>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-primary" data-close="settings-modal">Đóng</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Đổi mật khẩu (mở từ trang Quản trị) -->
   <div id="password-modal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-backdrop" data-close="password-modal"></div>
     <div class="modal-dialog modal-sm">
       <div class="modal-head">
-        <h3>Đổi mật khẩu</h3>
+        <h3>Đổi mật khẩu Admin</h3>
         <button class="icon-btn" data-close="password-modal" aria-label="Đóng">&times;</button>
       </div>
       <form id="password-form">

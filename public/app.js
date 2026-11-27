@@ -12,6 +12,7 @@ const state = {
   lightboxIndex: 0,
 };
 
+const THEME_KEY = 'dmx275_theme';
 const $ = (id) => document.getElementById(id);
 
 function escapeHtml(str) {
@@ -64,9 +65,6 @@ async function apiFetch(url, options = {}) {
   return data;
 }
 
-/**
- * Giữ nguyên file gốc khi lưu ảnh; chỉ chuyển sang JPG nếu ảnh cũ là WebP để iPhone lưu thẳng vào Album Ảnh
- */
 async function prepareShareImageFile(blob, filename) {
   const safeName = filename || `anh-${Date.now()}.jpg`;
   if (blob.type && blob.type !== 'image/webp') {
@@ -91,6 +89,38 @@ async function prepareShareImageFile(blob, filename) {
     // Fallback giữ nguyên blob gốc
   }
   return new File([blob], safeName, { type: blob.type || 'image/jpeg' });
+}
+
+/* ==================== CÀI ĐẶT GIAO DIỆN (SÁNG / TỐI NEON) ==================== */
+function getSavedTheme() {
+  try {
+    return localStorage.getItem(THEME_KEY) === 'dark-neon' ? 'dark-neon' : 'light';
+  } catch {
+    return 'light';
+  }
+}
+
+function applyTheme(theme) {
+  const isNeon = theme === 'dark-neon';
+  if (isNeon) {
+    document.documentElement.setAttribute('data-theme', 'dark-neon');
+  } else {
+    document.documentElement.removeAttribute('data-theme');
+  }
+  const meta = $('meta-theme-color');
+  if (meta) {
+    meta.setAttribute('content', isNeon ? '#14174a' : '#1659e8');
+  }
+  try {
+    localStorage.setItem(THEME_KEY, isNeon ? 'dark-neon' : 'light');
+  } catch {}
+  syncThemePickerUI(isNeon ? 'dark-neon' : 'light');
+}
+
+function syncThemePickerUI(activeTheme) {
+  document.querySelectorAll('.theme-option[data-theme-choice]').forEach((btn) => {
+    btn.classList.toggle('selected', btn.dataset.themeChoice === activeTheme);
+  });
 }
 
 /* ==================== PWA SERVICE WORKER ==================== */
@@ -357,7 +387,7 @@ async function loadPostDetail(postId) {
   }
 }
 
-/* ==================== CREATE / EDIT / DELETE POST (GIỮ ẢNH GỐC) ==================== */
+/* ==================== CREATE / EDIT / DELETE POST ==================== */
 function openPostModal(post = null) {
   closeDrawer();
   state.selectedFiles = [];
@@ -464,7 +494,6 @@ async function handlePostSubmit(e) {
       formData.append('remove_image_ids', Array.from(state.removedImageIds).join(','));
     }
 
-    // Giữ nguyên file ảnh gốc, không nén
     for (const rawFile of state.selectedFiles) {
       formData.append('images', rawFile, rawFile.name);
     }
@@ -601,7 +630,7 @@ function renderUsersTable(users) {
   });
 }
 
-/* ==================== LIGHTBOX & LƯU ẢNH AN TOÀN CHO IOS PWA ==================== */
+/* ==================== LIGHTBOX ==================== */
 function openLightbox(images, index = 0) {
   state.lightboxImages = images;
   state.lightboxIndex = index;
@@ -696,11 +725,10 @@ $('nav-home').addEventListener('click', () => {
 });
 $('nav-new-post').addEventListener('click', () => openPostModal(null));
 $('nav-export').addEventListener('click', exportCurrentPostsCsv);
-$('nav-password').addEventListener('click', () => {
+$('nav-settings').addEventListener('click', () => {
   closeDrawer();
-  $('password-form').reset();
-  $('pass-form-error').classList.add('hidden');
-  $('password-modal').classList.remove('hidden');
+  syncThemePickerUI(getSavedTheme());
+  $('settings-modal').classList.remove('hidden');
 });
 $('nav-admin').addEventListener('click', () => {
   closeDrawer();
@@ -713,6 +741,22 @@ $('nav-logout').addEventListener('click', async () => {
   window.location.hash = '#home';
   $('app-shell').classList.add('hidden');
   $('login-screen').classList.remove('hidden');
+});
+
+// Nút chọn giao diện trong Cài đặt
+document.querySelectorAll('.theme-option[data-theme-choice]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const choice = btn.dataset.themeChoice;
+    applyTheme(choice);
+    showToast(choice === 'dark-neon' ? 'Đã chuyển sang Giao diện Tối Neon.' : 'Đã chuyển sang Giao diện Sáng.');
+  });
+});
+
+// Nút Đổi mật khẩu nằm trong trang Quản trị
+$('btn-open-change-pass').addEventListener('click', () => {
+  $('password-form').reset();
+  $('pass-form-error').classList.add('hidden');
+  $('password-modal').classList.remove('hidden');
 });
 
 $('login-form').addEventListener('submit', async (e) => {
@@ -853,4 +897,5 @@ document.addEventListener('keydown', (e) => {
 
 window.addEventListener('hashchange', handleRoute);
 
+applyTheme(getSavedTheme());
 checkSession();
