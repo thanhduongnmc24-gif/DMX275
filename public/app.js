@@ -742,11 +742,112 @@ $('nav-home').addEventListener('click', () => {
   window.location.hash = '#home';
 });
 $('nav-new-post').addEventListener('click', () => openPostModal(null));
+
+/* ==================== WEB PUSH NOTIFICATIONS ==================== */
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+async function refreshPushUI() {
+  const statusEl = $('push-status-text');
+  const btn = $('btn-toggle-push');
+  if (!statusEl || !btn) return;
+
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    statusEl.textContent = 'Chưa hỗ trợ (hãy mở từ icon PWA ngoài MH chính)';
+    btn.disabled = true;
+    btn.textContent = 'Không hỗ trợ';
+    return;
+  }
+
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (sub && Notification.permission === 'granted') {
+      statusEl.textContent = 'Đang bật thông báo trên máy này';
+      btn.disabled = false;
+      btn.textContent = 'Tắt thông báo';
+      btn.classList.remove('btn-primary');
+      btn.classList.add('btn-danger-outline');
+    } else if (Notification.permission === 'denied') {
+      statusEl.textContent = 'Đã bị chặn (hãy mở lại trong Cài đặt điện thoại)';
+      btn.disabled = true;
+      btn.textContent = 'Đã chặn';
+    } else {
+      statusEl.textContent = 'Đang tắt';
+      btn.disabled = false;
+      btn.textContent = 'Bật thông báo';
+      btn.classList.remove('btn-danger-outline');
+      btn.classList.add('btn-primary');
+    }
+  } catch {
+    statusEl.textContent = 'Chưa sẵn sàng';
+  }
+}
+
+async function togglePushNotification() {
+  const btn = $('btn-toggle-push');
+  btn.disabled = true;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const existing = await reg.pushManager.getSubscription();
+
+    if (existing) {
+      await apiFetch('/api/push/subscribe', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ endpoint: existing.endpoint }),
+      }).catch(() => {});
+      await existing.unsubscribe();
+      showToast('Đã tắt thông báo trên thiết bị này.');
+      await refreshPushUI();
+      return;
+    }
+
+    const cfg = await apiFetch('/api/push/subscribe');
+    if (!cfg.configured || !cfg.vapid_public_key) {
+      throw new Error('Admin chưa cấu hình khóa VAPID trên Cloudflare.');
+    }
+
+    const permission = await Notification.requestPermission();
+    if (permission !== 'granted') {
+      throw new Error('Bạn chưa cho phép nhận thông báo.');
+    }
+
+    const sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(cfg.vapid_public_key),
+    });
+
+    await apiFetch('/api/push/subscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(sub.toJSON()),
+    });
+
+    showToast('Đã bật thông báo bài viết mới!');
+  } catch (err) {
+    showToast(err.message || 'Không thể bật thông báo.');
+  } finally {
+    await refreshPushUI();
+  }
+}
+
+$('btn-toggle-push').addEventListener('click', togglePushNotification);
+
 $('nav-settings').addEventListener('click', () => {
   closeDrawer();
   syncThemePickerUI(getSavedTheme());
   $('marquee-input').value = state.marqueeText;
   $('settings-modal').classList.remove('hidden');
+  refreshPushUI();
 });
 $('nav-admin').addEventListener('click', () => {
   closeDrawer();

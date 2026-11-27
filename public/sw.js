@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dmx275-pwa-v9';
+const CACHE_NAME = 'dmx275-pwa-v10';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -43,5 +43,54 @@ self.addEventListener('fetch', (event) => {
         return res;
       })
       .catch(() => caches.match(req).then((cached) => cached || caches.match('/index.html')))
+  );
+});
+
+// Nhận thông báo đẩy Web Push và hiển thị lên màn hình khóa điện thoại
+self.addEventListener('push', (event) => {
+  let data = {
+    title: 'Bài viết mới trên DMX275',
+    body: 'Bấm để xem chi tiết.',
+    url: '/',
+  };
+
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      data = { ...data, ...parsed };
+    } catch {
+      data.body = event.data.text() || data.body;
+    }
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(data.title, {
+      body: data.body,
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
+      tag: data.postId ? `post-${data.postId}` : 'dmx275-post',
+      renotify: true,
+      data: { url: data.url || '/' },
+    })
+  );
+});
+
+// Bấm vào thông báo -> mở thẳng đúng bài viết trong app PWA
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || '/';
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientsArr) => {
+      for (const client of clientsArr) {
+        if (client.url.startsWith(self.location.origin) && 'focus' in client) {
+          client.navigate(targetUrl).catch(() => {});
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+    })
   );
 });
