@@ -94,6 +94,30 @@ async function compressImageToWebp(file, maxDimension = 1600, quality = 0.82) {
   }
 }
 
+/**
+ * Chuyển Blob WebP sang JPG để iPhone hiển thị nút "Lưu hình ảnh" vào Album Ảnh trên Share Sheet
+ */
+async function blobToJpgFile(blob, baseName) {
+  try {
+    const bitmap = await createImageBitmap(blob);
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    const jpgBlob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+    if (jpgBlob) {
+      return new File([jpgBlob], `${baseName}.jpg`, { type: 'image/jpeg' });
+    }
+  } catch {
+    // Fallback giữ nguyên blob gốc
+  }
+  return new File([blob], `${baseName}.webp`, { type: blob.type || 'image/webp' });
+}
+
 /* ==================== PWA SERVICE WORKER ==================== */
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
@@ -578,7 +602,7 @@ function renderUsersTable(users) {
   });
 }
 
-/* ==================== LIGHTBOX ==================== */
+/* ==================== LIGHTBOX & LƯU ẢNH AN TOÀN CHO IOS PWA ==================== */
 function openLightbox(images, index = 0) {
   state.lightboxImages = images;
   state.lightboxIndex = index;
@@ -591,12 +615,50 @@ function renderLightbox() {
   if (!img) return;
   $('lightbox-img').src = img.url;
   $('lightbox-counter').textContent = `${state.lightboxIndex + 1} / ${state.lightboxImages.length}`;
-  $('lightbox-download').href = img.url;
-  $('lightbox-download').setAttribute('download', img.filename || 'image.webp');
 
   const multi = state.lightboxImages.length > 1;
   $('lightbox-prev').classList.toggle('hidden', !multi);
   $('lightbox-next').classList.toggle('hidden', !multi);
+}
+
+async function saveCurrentLightboxImage() {
+  const img = state.lightboxImages[state.lightboxIndex];
+  if (!img) return;
+  const btn = $('lightbox-download');
+  btn.disabled = true;
+  btn.textContent = 'Đang chuẩn bị...';
+
+  try {
+    const res = await fetch(img.url, { credentials: 'same-origin' });
+    if (!res.ok) throw new Error('Không thể tải ảnh.');
+    const blob = await res.blob();
+    const baseName = (img.filename || `anh-${Date.now()}`).replace(/\.[^.]+$/, '');
+    const file = await blobToJpgFile(blob, baseName);
+
+    // Trên iPhone/Android PWA: dùng Share Sheet gốc để bấm "Lưu hình ảnh" mà không rời khỏi app
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file] });
+      return;
+    }
+
+    // Trên máy tính: tải file trực tiếp
+    const blobUrl = URL.createObjectURL(file);
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = file.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
+    showToast('Đã tải ảnh về máy.');
+  } catch (err) {
+    if (err && err.name !== 'AbortError') {
+      showToast('Không lưu được ảnh. Anh hai có thể nhấn giữ trực tiếp vào ảnh để lưu.');
+    }
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Lưu ảnh';
+  }
 }
 
 /* ==================== EXPORT CSV ==================== */
@@ -774,6 +836,7 @@ document.querySelectorAll('[data-close]').forEach((el) => {
 });
 
 $('lightbox-close').addEventListener('click', () => $('lightbox').classList.add('hidden'));
+$('lightbox-download').addEventListener('click', saveCurrentLightboxImage);
 $('lightbox-prev').addEventListener('click', () => {
   state.lightboxIndex = (state.lightboxIndex - 1 + state.lightboxImages.length) % state.lightboxImages.length;
   renderLightbox();

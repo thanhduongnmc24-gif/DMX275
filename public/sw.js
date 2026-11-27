@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dmx275-pwa-v1';
+const CACHE_NAME = 'dmx275-pwa-v2';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -29,12 +29,10 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   const url = new URL(req.url);
 
-  // Không cache API để dữ liệu & phiên đăng nhập luôn mới nhất
   if (req.method !== 'GET' || url.pathname.startsWith('/api/')) {
     return;
   }
 
-  // Network-first cho HTML/CSS/JS để luôn nhận bản cập nhật mới nhất, fallback sang cache khi mất mạng
   event.respondWith(
     fetch(req)
       .then((res) => {

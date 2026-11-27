@@ -2,7 +2,7 @@
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>DMX275 - Cổng Bài Viết</title>
 
   <!-- Cấu hình PWA cho iOS & Android -->
@@ -63,7 +63,7 @@
       </div>
     </header>
 
-    <!-- Menu trượt từ bên trái (chỉ hiện khi bấm nút menu) -->
+    <!-- Menu trượt từ bên trái -->
     <div id="drawer-backdrop" class="drawer-backdrop hidden"></div>
     <aside id="side-drawer" class="side-drawer" aria-hidden="true">
       <div class="drawer-header">
@@ -339,7 +339,7 @@
     </div>
   </div>
 
-  <!-- Lightbox phóng to ảnh -->
+  <!-- Lightbox phóng to ảnh (tải ảnh qua button để không bị kẹt màn hình trên iOS PWA) -->
   <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true">
     <button class="lightbox-close" id="lightbox-close" aria-label="Đóng">&times;</button>
     <button class="lightbox-nav lightbox-prev" id="lightbox-prev" aria-label="Ảnh trước">&#8249;</button>
@@ -347,7 +347,7 @@
       <img id="lightbox-img" src="" alt="Xem ảnh phóng to" />
       <div class="lightbox-caption">
         <span id="lightbox-counter">1 / 1</span>
-        <a id="lightbox-download" href="#" download class="btn btn-sm btn-ghost-light">Tải ảnh</a>
+        <button type="button" id="lightbox-download" class="btn btn-sm btn-ghost-light">Lưu ảnh</button>
       </div>
     </div>
     <button class="lightbox-nav lightbox-next" id="lightbox-next" aria-label="Ảnh sau">&#8250;</button>
