@@ -860,3 +860,24 @@ textarea:focus {
     font-size: 1.7rem;
   }
 }
+/* Fix popup đăng bài trên điện thoại (Safari iOS) */
+.modal-dialog {
+  max-height: 88dvh;
+}
+.modal-dialog form {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.modal-head,
+.modal-foot {
+  flex-shrink: 0;
+}
+.modal-body {
+  flex: 1;
+  min-height: 0;
+  -webkit-overflow-scrolling: touch;
+}
+
