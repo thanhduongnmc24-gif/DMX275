@@ -179,6 +179,9 @@ function showView(viewId, titleText) {
   for (const id of ['view-list', 'view-detail', 'view-admin']) {
     $(id).classList.toggle('hidden', id !== viewId);
   }
+  if (viewId !== 'view-detail') {
+    $('view-detail').classList.remove('has-dock-thumbs');
+  }
   $('topbar-title').textContent = titleText;
 }
 
@@ -207,23 +210,16 @@ async function handleRoute() {
   await loadPosts();
 }
 
-/* ==================== HELPER: RENDER Ô ẢNH NHỎ XẾP DỌC ==================== */
-function buildVerticalThumbRowsHtml(images, postIdAttr = '') {
+/* ==================== HELPER: Ô ẢNH VUÔNG NHỎ ==================== */
+function buildMiniThumbTilesHtml(images, postIdAttr = '') {
   return images
     .map((img, idx) => {
-      const label = img.filename ? escapeHtml(img.filename) : `Ảnh đính kèm #${idx + 1}`;
-      const sizeText = img.size_bytes ? ` (${formatBytes(img.size_bytes)})` : '';
+      const label = img.filename ? escapeHtml(img.filename) : `Ảnh #${idx + 1}`;
       return `
-        <div class="mini-thumb-row" ${postIdAttr} data-img-idx="${idx}">
-          <div class="mini-thumb-box">
-            <img src="${escapeHtml(img.url)}" alt="${label}" loading="lazy"
-                 onerror="this.parentElement.innerHTML='<div class=\\'gallery-expired\\'>Đã xóa</div>'" />
-          </div>
-          <div class="mini-thumb-info">
-            <span class="mini-thumb-name">${label}${sizeText}</span>
-            <span class="mini-thumb-hint">Bấm để phóng to</span>
-          </div>
-        </div>
+        <button type="button" class="mini-thumb-tile" ${postIdAttr} data-img-idx="${idx}" title="Bấm để phóng to">
+          <img src="${escapeHtml(img.url)}" alt="${label}" loading="lazy"
+               onerror="this.parentElement.innerHTML='<span class=\\'gallery-expired\\'>Hết hạn</span>'" />
+        </button>
       `;
     })
     .join('');
@@ -278,7 +274,7 @@ function renderPostsGrid() {
       const imgs = p.images || [];
       const thumbsHtml =
         imgs.length > 0
-          ? `<div class="vertical-thumbs">${buildVerticalThumbRowsHtml(imgs, `data-thumb-post="${p.id}"`)}</div>`
+          ? `<div class="horizontal-thumbs">${buildMiniThumbTilesHtml(imgs, `data-thumb-post="${p.id}"`)}</div>`
           : '';
 
       return `
@@ -293,7 +289,7 @@ function renderPostsGrid() {
             ${thumbsHtml}
             <div class="post-card-meta">
               <span>${escapeHtml(p.author_name || p.author_username || 'Ẩn danh')}</span>
-              ${imgs.length > 0 ? `<span>${imgs.length} ảnh đính kèm</span>` : ''}
+              ${imgs.length > 0 ? `<span>${imgs.length} ảnh</span>` : ''}
             </div>
           </div>
         </article>
@@ -301,13 +297,13 @@ function renderPostsGrid() {
     })
     .join('');
 
-  // Bấm vào ô ảnh nhỏ trên thẻ bài viết -> phóng to ngay (không nhảy trang)
-  grid.querySelectorAll('.mini-thumb-row[data-thumb-post]').forEach((row) => {
-    row.addEventListener('click', (e) => {
+  // Bấm vào ô ảnh nhỏ xếp ngang trên thẻ bài viết -> phóng to ngay
+  grid.querySelectorAll('.mini-thumb-tile[data-thumb-post]').forEach((tile) => {
+    tile.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (!row.querySelector('img')) return;
-      const postId = Number(row.dataset.thumbPost);
-      const idx = Number(row.dataset.imgIdx);
+      if (!tile.querySelector('img')) return;
+      const postId = Number(tile.dataset.thumbPost);
+      const idx = Number(tile.dataset.imgIdx);
       const post = state.posts.find((x) => x.id === postId);
       if (post && post.images && post.images.length > 0) {
         openLightbox(post.images, idx);
@@ -315,7 +311,7 @@ function renderPostsGrid() {
     });
   });
 
-  // Bấm vào phần còn lại của thẻ -> xem chi tiết bài viết
+  // Bấm vào bài viết -> mở chi tiết
   grid.querySelectorAll('.post-card').forEach((card) => {
     card.addEventListener('click', () => {
       window.location.hash = `#post-${card.dataset.postId}`;
@@ -357,19 +353,26 @@ async function loadPostDetail(postId) {
     const imgs = post.images || [];
     const wrap = $('detail-gallery-wrap');
     const gallery = $('detail-gallery');
+    const detailSection = $('view-detail');
 
     if (imgs.length === 0) {
       wrap.classList.add('hidden');
+      detailSection.classList.remove('has-dock-thumbs');
       gallery.innerHTML = '';
     } else {
       wrap.classList.remove('hidden');
-      $('detail-img-count').textContent = String(imgs.length);
-      gallery.innerHTML = buildVerticalThumbRowsHtml(imgs);
+      detailSection.classList.add('has-dock-thumbs');
+      // Rút gọn tiêu đề cột dọc bên phải thành số lượng ảnh (vd: "3 ảnh")
+      const heading = wrap.querySelector('.gallery-heading');
+      if (heading) {
+        heading.innerHTML = `<span id="detail-img-count">${imgs.length}</span> ảnh`;
+      }
+      gallery.innerHTML = buildMiniThumbTilesHtml(imgs);
 
-      gallery.querySelectorAll('.mini-thumb-row').forEach((row) => {
-        row.addEventListener('click', () => {
-          if (!row.querySelector('img')) return;
-          openLightbox(imgs, Number(row.dataset.imgIdx));
+      gallery.querySelectorAll('.mini-thumb-tile').forEach((tile) => {
+        tile.addEventListener('click', () => {
+          if (!tile.querySelector('img')) return;
+          openLightbox(imgs, Number(tile.dataset.imgIdx));
         });
       });
     }
