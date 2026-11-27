@@ -49,7 +49,7 @@ function showToast(msg) {
   el.textContent = msg;
   el.classList.remove('hidden');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.add('hidden'), 3600);
+  toastTimer = setTimeout(() => el.classList.add('hidden'), 3400);
 }
 
 async function apiFetch(url, options = {}) {
@@ -64,10 +64,6 @@ async function apiFetch(url, options = {}) {
   return data;
 }
 
-/**
- * Nén ảnh sang định dạng WebP ngay trên trình duyệt (cạnh dài tối đa 1600px, chất lượng 82%)
- * giúp 2 GB R2 lưu được hàng nghìn ảnh và upload cực nhanh.
- */
 async function compressImageToWebp(file, maxDimension = 1600, quality = 0.82) {
   if (!file.type.startsWith('image/') || file.type === 'image/gif') {
     return file;
@@ -89,10 +85,7 @@ async function compressImageToWebp(file, maxDimension = 1600, quality = 0.82) {
     bitmap.close();
 
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', quality));
-    if (!blob) return file;
-
-    // Nếu file sau nén lớn hơn file gốc thì giữ file gốc
-    if (blob.size >= file.size) return file;
+    if (!blob || blob.size >= file.size) return file;
 
     const baseName = (file.name || 'image').replace(/\.[^.]+$/, '');
     return new File([blob], `${baseName}.webp`, { type: 'image/webp' });
@@ -101,8 +94,33 @@ async function compressImageToWebp(file, maxDimension = 1600, quality = 0.82) {
   }
 }
 
-/* ==================== AUTH & BOOTSTRAP ==================== */
+/* ==================== PWA SERVICE WORKER ==================== */
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+}
 
+/* ==================== SIDE DRAWER MENU ==================== */
+function openDrawer() {
+  $('side-drawer').classList.add('open');
+  $('side-drawer').setAttribute('aria-hidden', 'false');
+  $('drawer-backdrop').classList.remove('hidden');
+}
+
+function closeDrawer() {
+  $('side-drawer').classList.remove('open');
+  $('side-drawer').setAttribute('aria-hidden', 'true');
+  $('drawer-backdrop').classList.add('hidden');
+}
+
+function setActiveNav(key) {
+  document.querySelectorAll('.drawer-item[data-nav]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.nav === key);
+  });
+}
+
+/* ==================== AUTH & BOOTSTRAP ==================== */
 async function checkSession() {
   try {
     const { user } = await apiFetch('/api/auth/me');
@@ -119,54 +137,58 @@ function enterApp() {
   $('login-screen').classList.add('hidden');
   $('app-shell').classList.remove('hidden');
 
-  $('current-user-name').textContent = state.user.display_name || state.user.username;
+  const displayName = state.user.display_name || state.user.username;
+  $('drawer-user-title').textContent = state.user.username.toUpperCase();
+  $('current-user-name').textContent = displayName;
+
   const roleEl = $('current-user-role');
   roleEl.textContent = state.user.role === 'admin' ? 'Admin' : 'Thành viên';
   roleEl.classList.toggle('admin', state.user.role === 'admin');
 
   const canPost = state.user.role === 'admin' || state.user.can_post === 1;
   $('btn-new-post').classList.toggle('hidden', !canPost);
-  $('btn-admin-view').classList.toggle('hidden', state.user.role !== 'admin');
+  $('nav-new-post').classList.toggle('hidden', !canPost);
+  $('nav-admin').classList.toggle('hidden', state.user.role !== 'admin');
 
   handleRoute();
 }
 
 /* ==================== ROUTING (URL HASH) ==================== */
-
-function showView(viewId) {
+function showView(viewId, titleText) {
   for (const id of ['view-list', 'view-detail', 'view-admin']) {
     $(id).classList.toggle('hidden', id !== viewId);
   }
+  $('topbar-title').textContent = titleText;
 }
 
 async function handleRoute() {
   if (!state.user) return;
+  closeDrawer();
   const hash = window.location.hash || '#home';
 
   if (hash === '#admin' && state.user.role === 'admin') {
-    showView('view-admin');
+    showView('view-admin', 'Quản trị');
+    setActiveNav('admin');
     await loadAdminDashboard();
     return;
   }
 
   const postMatch = hash.match(/^#post-(\d+)$/);
   if (postMatch) {
-    showView('view-detail');
+    showView('view-detail', 'Chi tiết bài viết');
+    setActiveNav('home');
     await loadPostDetail(Number(postMatch[1]));
     return;
   }
 
-  showView('view-list');
+  showView('view-list', 'Tất cả bài viết');
+  setActiveNav('home');
   await loadPosts();
 }
 
 /* ==================== POSTS LIST & DETAIL ==================== */
-
 async function loadPosts(page = state.pagination.page) {
-  const params = new URLSearchParams({
-    page: String(page),
-    limit: '18',
-  });
+  const params = new URLSearchParams({ page: String(page), limit: '18' });
   if (state.query) params.set('q', state.query);
   if (state.category && state.category !== 'ALL') params.set('category', state.category);
 
@@ -231,7 +253,7 @@ function renderPostsGrid() {
             <h2 class="post-card-title">${escapeHtml(p.title)}</h2>
             <p class="post-card-excerpt">${escapeHtml(p.content)}</p>
             <div class="post-card-meta">
-              <span>Đăng bởi: ${escapeHtml(p.author_name || p.author_username || 'Ẩn danh')}</span>
+              <span>${escapeHtml(p.author_name || p.author_username || 'Ẩn danh')}</span>
               ${imgCount > 0 ? `<span>${imgCount} ảnh</span>` : ''}
             </div>
           </div>
@@ -270,7 +292,7 @@ async function loadPostDetail(postId) {
     state.currentPost = post;
 
     $('detail-category').textContent = post.category || 'Chung';
-    $('detail-author').textContent = `Tác giả: ${post.author_name || post.author_username || 'Ẩn danh'}`;
+    $('detail-author').textContent = `Đăng bởi: ${post.author_name || post.author_username || 'Ẩn danh'}`;
     $('detail-date').textContent = formatDate(post.created_at);
     $('detail-title').textContent = post.title;
     $('detail-content').textContent = post.content;
@@ -293,7 +315,7 @@ async function loadPostDetail(postId) {
           (img, idx) => `
           <div class="gallery-item" data-idx="${idx}">
             <img src="${escapeHtml(img.url)}" alt="${escapeHtml(img.filename)}" loading="lazy"
-                 onerror="this.parentElement.innerHTML='<div class=\\'gallery-expired\\'>Ảnh đã được tự động dọn dẹp (quá giới hạn 2 GB)</div>'" />
+                 onerror="this.parentElement.innerHTML='<div class=\\'gallery-expired\\'>Ảnh đã được tự động dọn dẹp (quá 2 GB)</div>'" />
           </div>
         `
         )
@@ -313,8 +335,8 @@ async function loadPostDetail(postId) {
 }
 
 /* ==================== CREATE / EDIT / DELETE POST ==================== */
-
 function openPostModal(post = null) {
+  closeDrawer();
   state.selectedFiles = [];
   state.removedImageIds = new Set();
   $('post-form-error').classList.add('hidden');
@@ -389,6 +411,9 @@ function renderNewFilesPreview() {
     });
     container.appendChild(item);
   });
+  if (state.selectedFiles.length > 0) {
+    container.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
 }
 
 async function handlePostSubmit(e) {
@@ -427,9 +452,7 @@ async function handlePostSubmit(e) {
 
     $('post-modal').classList.add('hidden');
     if (data.storage && data.storage.prunedCount > 0) {
-      showToast(
-        `Đã lưu bài! R2 chạm 2 GB nên đã tự xóa ${data.storage.prunedCount} ảnh cũ nhất.`
-      );
+      showToast(`Đã lưu bài! R2 chạm 2 GB nên tự xóa ${data.storage.prunedCount} ảnh cũ nhất.`);
     } else {
       showToast(editId ? 'Đã cập nhật bài viết.' : 'Đã đăng bài viết mới.');
     }
@@ -459,7 +482,6 @@ async function handleDeleteCurrentPost() {
 }
 
 /* ==================== ADMIN PANEL ==================== */
-
 async function loadAdminDashboard() {
   try {
     const [storage, usersData] = await Promise.all([
@@ -488,7 +510,7 @@ function renderUsersTable(users) {
         <tr>
           <td><strong>${escapeHtml(u.username)}</strong></td>
           <td>${escapeHtml(u.display_name || '')}</td>
-          <td><span class="role-badge ${u.role === 'admin' ? 'admin' : ''}">${u.role === 'admin' ? 'Admin' : 'Thường'}</span></td>
+          <td><span class="tag">${u.role === 'admin' ? 'Admin' : 'Thường'}</span></td>
           <td>${u.role === 'admin' || u.can_post === 1 ? 'Được đăng' : 'Chỉ xem'}</td>
           <td>${u.post_count || 0}</td>
           <td>${u.is_active === 1 ? '<span class="status-ok">Hoạt động</span>' : '<span class="status-locked">Đã khóa</span>'}</td>
@@ -557,7 +579,6 @@ function renderUsersTable(users) {
 }
 
 /* ==================== LIGHTBOX ==================== */
-
 function openLightbox(images, index = 0) {
   state.lightboxImages = images;
   state.lightboxIndex = index;
@@ -579,10 +600,10 @@ function renderLightbox() {
 }
 
 /* ==================== EXPORT CSV ==================== */
-
 function exportCurrentPostsCsv() {
+  closeDrawer();
   if (!state.posts.length) {
-    showToast('Không có bài viết nào để xuất.');
+    showToast('Chưa có bài viết nào để xuất.');
     return;
   }
   const csvCell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
@@ -608,6 +629,33 @@ function exportCurrentPostsCsv() {
 }
 
 /* ==================== EVENT LISTENERS ==================== */
+$('btn-open-drawer').addEventListener('click', openDrawer);
+$('drawer-backdrop').addEventListener('click', closeDrawer);
+
+$('nav-home').addEventListener('click', () => {
+  closeDrawer();
+  window.location.hash = '#home';
+});
+$('nav-new-post').addEventListener('click', () => openPostModal(null));
+$('nav-export').addEventListener('click', exportCurrentPostsCsv);
+$('nav-password').addEventListener('click', () => {
+  closeDrawer();
+  $('password-form').reset();
+  $('pass-form-error').classList.add('hidden');
+  $('password-modal').classList.remove('hidden');
+});
+$('nav-admin').addEventListener('click', () => {
+  closeDrawer();
+  window.location.hash = '#admin';
+});
+$('nav-logout').addEventListener('click', async () => {
+  closeDrawer();
+  await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+  state.user = null;
+  window.location.hash = '#home';
+  $('app-shell').classList.add('hidden');
+  $('login-screen').classList.remove('hidden');
+});
 
 $('login-form').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -636,23 +684,8 @@ $('login-form').addEventListener('submit', async (e) => {
   }
 });
 
-$('btn-logout').addEventListener('click', async () => {
-  await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
-  state.user = null;
-  window.location.hash = '#home';
-  $('app-shell').classList.add('hidden');
-  $('login-screen').classList.remove('hidden');
-});
-
 $('btn-new-post').addEventListener('click', () => openPostModal(null));
-$('btn-admin-view').addEventListener('click', () => (window.location.hash = '#admin'));
-$('btn-admin-back').addEventListener('click', () => (window.location.hash = '#home'));
 $('btn-back-list').addEventListener('click', () => (window.location.hash = '#home'));
-$('brand-home').addEventListener('click', (e) => {
-  e.preventDefault();
-  window.location.hash = '#home';
-});
-
 $('btn-edit-post').addEventListener('click', () => openPostModal(state.currentPost));
 $('btn-delete-post').addEventListener('click', handleDeleteCurrentPost);
 $('post-form').addEventListener('submit', handlePostSubmit);
@@ -678,7 +711,6 @@ $('category-filter').addEventListener('change', (e) => {
   state.category = e.target.value;
   loadPosts(1);
 });
-$('btn-export-csv').addEventListener('click', exportCurrentPostsCsv);
 
 $('create-user-form').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -716,12 +748,6 @@ $('btn-prune-r2').addEventListener('click', async () => {
   }
 });
 
-$('btn-change-pass').addEventListener('click', () => {
-  $('password-form').reset();
-  $('pass-form-error').classList.add('hidden');
-  $('password-modal').classList.remove('hidden');
-});
-
 $('password-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const errEl = $('pass-form-error');
@@ -757,13 +783,15 @@ $('lightbox-next').addEventListener('click', () => {
   renderLightbox();
 });
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    closeDrawer();
+    $('lightbox').classList.add('hidden');
+  }
   if ($('lightbox').classList.contains('hidden')) return;
-  if (e.key === 'Escape') $('lightbox').classList.add('hidden');
   if (e.key === 'ArrowLeft') $('lightbox-prev').click();
   if (e.key === 'ArrowRight') $('lightbox-next').click();
 });
 
 window.addEventListener('hashchange', handleRoute);
 
-// Khởi chạy
 checkSession();
