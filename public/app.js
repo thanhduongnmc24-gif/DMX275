@@ -236,7 +236,8 @@ function showView(viewId) {
     $(id).classList.toggle('hidden', id !== viewId);
   }
   if (viewId !== 'view-detail') {
-    $('view-detail').classList.remove('has-dock-thumbs');
+    $('view-detail').classList.remove('has-dock-thumbs', 'has-dock-expanded');
+    closeDockPreview();
   }
 }
 
@@ -408,23 +409,25 @@ async function loadPostDetail(postId) {
     const gallery = $('detail-gallery');
     const detailSection = $('view-detail');
 
+    closeDockPreview();
     if (imgs.length === 0) {
       wrap.classList.add('hidden');
-      detailSection.classList.remove('has-dock-thumbs');
+      detailSection.classList.remove('has-dock-thumbs', 'has-dock-expanded');
       gallery.innerHTML = '';
     } else {
       wrap.classList.remove('hidden');
       detailSection.classList.add('has-dock-thumbs');
-      const heading = wrap.querySelector('.gallery-heading');
-      if (heading) {
-        heading.innerHTML = `<span id="detail-img-count">${imgs.length}</span> ảnh`;
-      }
       gallery.innerHTML = buildMiniThumbTilesHtml(imgs);
 
       gallery.querySelectorAll('.mini-thumb-tile').forEach((tile) => {
         tile.addEventListener('click', () => {
           if (!tile.querySelector('img')) return;
-          openLightbox(imgs, Number(tile.dataset.imgIdx));
+          const idx = Number(tile.dataset.imgIdx);
+          if (state.dockPreviewIndex === idx) {
+            closeDockPreview();
+          } else {
+            openDockPreview(imgs, idx);
+          }
         });
       });
     }
@@ -674,6 +677,76 @@ function renderUsersTable(users) {
         showToast(err.message);
       }
     });
+  });
+}
+
+
+/* ==================== XEM TRƯỚC ẢNH 1/3 MÀN HÌNH TỪ ĐÁY ==================== */
+state.dockPreviewImages = [];
+state.dockPreviewIndex = -1;
+
+function closeDockPreview() {
+  state.dockPreviewIndex = -1;
+  const pane = document.getElementById('dock-preview-pane');
+  if (pane) pane.remove();
+  const detail = $('view-detail');
+  if (detail) detail.classList.remove('has-dock-expanded');
+  document.querySelectorAll('#detail-gallery .mini-thumb-tile').forEach((el) => {
+    el.classList.remove('active-thumb');
+  });
+}
+
+function openDockPreview(images, index) {
+  state.dockPreviewImages = images;
+  state.dockPreviewIndex = index;
+  const wrap = $('detail-gallery-wrap');
+  const detail = $('view-detail');
+  if (!wrap || !detail) return;
+
+  let pane = document.getElementById('dock-preview-pane');
+  if (!pane) {
+    pane = document.createElement('div');
+    pane.id = 'dock-preview-pane';
+    pane.className = 'dock-preview-pane';
+    pane.innerHTML = `
+      <button type="button" class="dock-preview-nav dock-preview-prev" id="dock-prev" aria-label="Ảnh trước">&#8249;</button>
+      <img id="dock-preview-img" src="" alt="Xem trước ảnh" />
+      <button type="button" class="dock-preview-nav dock-preview-next" id="dock-next" aria-label="Ảnh sau">&#8250;</button>
+      <div class="dock-preview-actions">
+        <button type="button" class="dock-action-btn" id="dock-fullscreen-btn">&#x26F6; Phóng to</button>
+        <button type="button" class="dock-action-btn" id="dock-close-btn">&times;</button>
+      </div>
+    `;
+    wrap.insertBefore(pane, wrap.firstChild);
+
+    document.getElementById('dock-close-btn').addEventListener('click', closeDockPreview);
+    document.getElementById('dock-fullscreen-btn').addEventListener('click', () => {
+      openLightbox(state.dockPreviewImages, state.dockPreviewIndex);
+    });
+    document.getElementById('dock-prev').addEventListener('click', () => {
+      const len = state.dockPreviewImages.length;
+      if (len <= 1) return;
+      openDockPreview(state.dockPreviewImages, (state.dockPreviewIndex - 1 + len) % len);
+    });
+    document.getElementById('dock-next').addEventListener('click', () => {
+      const len = state.dockPreviewImages.length;
+      if (len <= 1) return;
+      openDockPreview(state.dockPreviewImages, (state.dockPreviewIndex + 1) % len);
+    });
+  }
+
+  const img = images[index];
+  if (!img) return;
+  document.getElementById('dock-preview-img').src = img.url;
+  const multi = images.length > 1;
+  document.getElementById('dock-prev').classList.toggle('hidden', !multi);
+  document.getElementById('dock-next').classList.toggle('hidden', !multi);
+
+  detail.classList.add('has-dock-expanded');
+  document.querySelectorAll('#detail-gallery .mini-thumb-tile').forEach((el) => {
+    const active = Number(el.dataset.imgIdx) === index;
+    el.classList.toggle('active-thumb', active);
+    if (active) el.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
   });
 }
 
