@@ -10,9 +10,11 @@ const state = {
   removedImageIds: new Set(),
   lightboxImages: [],
   lightboxIndex: 0,
+  marqueeText: 'Chào mừng đến với Cổng Thông Tin Nội Bộ DMX275',
 };
 
 const THEME_KEY = 'dmx275_theme';
+const MARQUEE_CACHE_KEY = 'dmx275_marquee';
 const $ = (id) => document.getElementById(id);
 
 function escapeHtml(str) {
@@ -91,7 +93,52 @@ async function prepareShareImageFile(blob, filename) {
   return new File([blob], safeName, { type: blob.type || 'image/jpeg' });
 }
 
-/* ==================== CÀI ĐẶT GIAO DIỆN (SÁNG / TỐI NEON) ==================== */
+/* ==================== DÒNG CHỮ CHẠY QUA CHẠY LẠI ==================== */
+function updateMarqueeDisplay(text) {
+  state.marqueeText = text || '';
+  const textEl = $('marquee-text');
+  const wrapEl = $('marquee-wrap');
+  const trackEl = wrapEl ? wrapEl.querySelector('.marquee-track') : null;
+  if (!textEl || !wrapEl || !trackEl) return;
+
+  textEl.textContent = state.marqueeText;
+  try {
+    localStorage.setItem(MARQUEE_CACHE_KEY, state.marqueeText);
+  } catch {}
+
+  requestAnimationFrame(() => {
+    const wrapW = wrapEl.clientWidth;
+    const textW = textEl.scrollWidth;
+    if (textW > wrapW) {
+      const overflow = textW - wrapW + 12;
+      trackEl.style.setProperty('--marquee-shift', `-${overflow}px`);
+      const duration = Math.max(6, Math.min(22, overflow / 28 + 4));
+      trackEl.style.animationDuration = `${duration.toFixed(1)}s`;
+    } else {
+      const travel = Math.max(24, wrapW - textW);
+      trackEl.style.setProperty('--marquee-shift', `${travel}px`);
+      trackEl.style.animationDuration = '8s';
+    }
+  });
+}
+
+async function loadAppSettings() {
+  try {
+    const cached = localStorage.getItem(MARQUEE_CACHE_KEY);
+    if (cached) updateMarqueeDisplay(cached);
+  } catch {}
+
+  try {
+    const data = await apiFetch('/api/settings');
+    if (typeof data.marquee_text === 'string') {
+      updateMarqueeDisplay(data.marquee_text);
+    }
+  } catch {
+    // Giữ giá trị mặc định/cache nếu chưa kịp kết nối
+  }
+}
+
+/* ==================== CÀI ĐẶT GIAO DIỆN ==================== */
 function getSavedTheme() {
   try {
     return localStorage.getItem(THEME_KEY) === 'dark-neon' ? 'dark-neon' : 'light';
@@ -175,22 +222,22 @@ function enterApp() {
   roleEl.classList.toggle('admin', state.user.role === 'admin');
 
   const canPost = state.user.role === 'admin' || state.user.can_post === 1;
-  $('btn-new-post').classList.toggle('hidden', !canPost);
   $('nav-new-post').classList.toggle('hidden', !canPost);
   $('nav-admin').classList.toggle('hidden', state.user.role !== 'admin');
+  $('marquee-setting-box').classList.toggle('hidden', state.user.role !== 'admin');
 
+  loadAppSettings();
   handleRoute();
 }
 
 /* ==================== ROUTING (URL HASH) ==================== */
-function showView(viewId, titleText) {
+function showView(viewId) {
   for (const id of ['view-list', 'view-detail', 'view-admin']) {
     $(id).classList.toggle('hidden', id !== viewId);
   }
   if (viewId !== 'view-detail') {
     $('view-detail').classList.remove('has-dock-thumbs');
   }
-  $('topbar-title').textContent = titleText;
 }
 
 async function handleRoute() {
@@ -199,7 +246,7 @@ async function handleRoute() {
   const hash = window.location.hash || '#home';
 
   if (hash === '#admin' && state.user.role === 'admin') {
-    showView('view-admin', 'Quản trị');
+    showView('view-admin');
     setActiveNav('admin');
     await loadAdminDashboard();
     return;
@@ -207,13 +254,13 @@ async function handleRoute() {
 
   const postMatch = hash.match(/^#post-(\d+)$/);
   if (postMatch) {
-    showView('view-detail', 'Chi tiết bài viết');
+    showView('view-detail');
     setActiveNav('home');
     await loadPostDetail(Number(postMatch[1]));
     return;
   }
 
-  showView('view-list', 'Tất cả bài viết');
+  showView('view-list');
   setActiveNav('home');
   await loadPosts();
 }
@@ -686,35 +733,6 @@ async function saveCurrentLightboxImage() {
   }
 }
 
-/* ==================== EXPORT CSV ==================== */
-function exportCurrentPostsCsv() {
-  closeDrawer();
-  if (!state.posts.length) {
-    showToast('Chưa có bài viết nào để xuất.');
-    return;
-  }
-  const csvCell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const rows = [['ID', 'Danh mục', 'Tiêu đề', 'Nội dung', 'Tác giả', 'Số ảnh', 'Ngày đăng']];
-  for (const p of state.posts) {
-    rows.push([
-      p.id,
-      p.category || 'Chung',
-      p.title,
-      p.content,
-      p.author_name || p.author_username || '',
-      (p.images || []).length,
-      formatDate(p.created_at),
-    ]);
-  }
-  const csv = '\uFEFF' + rows.map((r) => r.map(csvCell).join(',')).join('\n');
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `bai-viet-${new Date().toISOString().slice(0, 10)}.csv`;
-  a.click();
-  URL.revokeObjectURL(a.href);
-}
-
 /* ==================== EVENT LISTENERS ==================== */
 $('btn-open-drawer').addEventListener('click', openDrawer);
 $('drawer-backdrop').addEventListener('click', closeDrawer);
@@ -724,10 +742,10 @@ $('nav-home').addEventListener('click', () => {
   window.location.hash = '#home';
 });
 $('nav-new-post').addEventListener('click', () => openPostModal(null));
-$('nav-export').addEventListener('click', exportCurrentPostsCsv);
 $('nav-settings').addEventListener('click', () => {
   closeDrawer();
   syncThemePickerUI(getSavedTheme());
+  $('marquee-input').value = state.marqueeText;
   $('settings-modal').classList.remove('hidden');
 });
 $('nav-admin').addEventListener('click', () => {
@@ -743,7 +761,27 @@ $('nav-logout').addEventListener('click', async () => {
   $('login-screen').classList.remove('hidden');
 });
 
-// Nút chọn giao diện trong Cài đặt
+// Lưu dòng chữ chạy từ Cài đặt
+$('btn-save-marquee').addEventListener('click', async () => {
+  const btn = $('btn-save-marquee');
+  const val = $('marquee-input').value.trim();
+  btn.disabled = true;
+  try {
+    await apiFetch('/api/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ marquee_text: val }),
+    });
+    updateMarqueeDisplay(val);
+    showToast('Đã lưu dòng chữ chạy cho toàn hệ thống.');
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// Chọn giao diện trong Cài đặt
 document.querySelectorAll('.theme-option[data-theme-choice]').forEach((btn) => {
   btn.addEventListener('click', () => {
     const choice = btn.dataset.themeChoice;
@@ -752,7 +790,7 @@ document.querySelectorAll('.theme-option[data-theme-choice]').forEach((btn) => {
   });
 });
 
-// Nút Đổi mật khẩu nằm trong trang Quản trị
+// Nút Đổi mật khẩu trong trang Quản trị
 $('btn-open-change-pass').addEventListener('click', () => {
   $('password-form').reset();
   $('pass-form-error').classList.add('hidden');
@@ -786,7 +824,6 @@ $('login-form').addEventListener('submit', async (e) => {
   }
 });
 
-$('btn-new-post').addEventListener('click', () => openPostModal(null));
 $('btn-back-list').addEventListener('click', () => (window.location.hash = '#home'));
 $('btn-edit-post').addEventListener('click', () => openPostModal(state.currentPost));
 $('btn-delete-post').addEventListener('click', handleDeleteCurrentPost);
@@ -895,6 +932,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowRight') $('lightbox-next').click();
 });
 
+window.addEventListener('resize', () => updateMarqueeDisplay(state.marqueeText));
 window.addEventListener('hashchange', handleRoute);
 
 applyTheme(getSavedTheme());

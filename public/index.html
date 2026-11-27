@@ -15,7 +15,6 @@
 
   <link rel="stylesheet" href="/styles.css" />
   <script>
-    // Áp dụng giao diện đã lưu ngay trước khi vẽ trang để không bị chớp màu
     (function () {
       try {
         var t = localStorage.getItem('dmx275_theme');
@@ -57,21 +56,20 @@
 
   <!-- Ứng dụng PWA chính -->
   <div id="app-shell" class="app-shell hidden">
-    <!-- Thanh tiêu đề trên cùng -->
+    <!-- Thanh trên cùng: nút Menu + dòng chữ chạy qua chạy lại -->
     <header class="topbar">
       <div class="topbar-inner">
-        <div class="topbar-left">
-          <button class="menu-trigger" id="btn-open-drawer" aria-label="Mở menu">
-            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
-              <line x1="3" y1="6" x2="21" y2="6"></line>
-              <line x1="3" y1="12" x2="21" y2="12"></line>
-              <line x1="3" y1="18" x2="21" y2="18"></line>
-            </svg>
-          </button>
-          <span class="topbar-title" id="topbar-title">Bài viết</span>
-        </div>
-        <div class="topbar-right">
-          <button class="btn-topbar-accent hidden" id="btn-new-post">+ Đăng bài</button>
+        <button class="menu-trigger" id="btn-open-drawer" aria-label="Mở menu">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <line x1="3" y1="6" x2="21" y2="6"></line>
+            <line x1="3" y1="12" x2="21" y2="12"></line>
+            <line x1="3" y1="18" x2="21" y2="18"></line>
+          </svg>
+        </button>
+        <div class="marquee-wrap" id="marquee-wrap">
+          <div class="marquee-track">
+            <span class="marquee-text" id="marquee-text">Chào mừng đến với Cổng Thông Tin Nội Bộ DMX275</span>
+          </div>
         </div>
       </div>
     </header>
@@ -92,7 +90,7 @@
           <svg class="drawer-icon" viewBox="0 0 24 24" fill="currentColor">
             <path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/>
           </svg>
-          <span>Tất cả bài viết</span>
+          <span>Trang chủ</span>
         </button>
 
         <button class="drawer-item hidden" data-nav="new-post" id="nav-new-post">
@@ -100,13 +98,6 @@
             <path d="M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm-2 10h-4v4h-2v-4H7v-2h4V7h2v4h4v2z"/>
           </svg>
           <span>Đăng bài mới</span>
-        </button>
-
-        <button class="drawer-item" data-nav="export" id="nav-export">
-          <svg class="drawer-icon" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 7V3.5L18.5 9H13zm-1 9-4-4h2.5v-3h3v3H16l-4 4z"/>
-          </svg>
-          <span>Xuất file CSV</span>
         </button>
 
         <button class="drawer-item" data-nav="settings" id="nav-settings">
@@ -327,40 +318,52 @@
     </div>
   </div>
 
-  <!-- Modal: Cài đặt giao diện -->
+  <!-- Modal: Cài đặt (Giao diện + Dòng chữ chạy) -->
   <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-backdrop" data-close="settings-modal"></div>
     <div class="modal-dialog modal-sm">
       <div class="modal-head">
-        <h3>Cài đặt giao diện</h3>
+        <h3>Cài đặt</h3>
         <button class="icon-btn" data-close="settings-modal" aria-label="Đóng">&times;</button>
       </div>
       <div class="modal-body">
-        <p class="muted" style="margin-top:0">Chọn 1 trong 2 giao diện hiển thị (tự lưu trên thiết bị này):</p>
-        <div class="theme-picker">
-          <button type="button" class="theme-option" data-theme-choice="light" id="theme-opt-light">
-            <div class="theme-swatch theme-swatch-light">
-              <span class="swatch-bar"></span>
-              <span class="swatch-line"></span>
-              <span class="swatch-line short"></span>
-            </div>
-            <div class="theme-option-info">
-              <strong>Giao diện Sáng (Mặc định)</strong>
-              <span>Nền sáng, thanh xanh dương – vàng</span>
-            </div>
-          </button>
+        <!-- Cài đặt dòng chữ chạy (hiện cho Admin để đồng bộ cả hệ thống) -->
+        <div id="marquee-setting-box" class="settings-block hidden">
+          <label for="marquee-input" class="settings-label">Dòng chữ chạy đầu trang</label>
+          <div class="marquee-input-row">
+            <input id="marquee-input" type="text" maxlength="300" placeholder="Nhập nội dung chạy trên thanh đầu trang..." />
+            <button type="button" class="btn btn-primary btn-sm" id="btn-save-marquee">Lưu</button>
+          </div>
+          <small class="muted">Áp dụng chung cho tất cả tài khoản đang xem web.</small>
+        </div>
 
-          <button type="button" class="theme-option" data-theme-choice="dark-neon" id="theme-opt-dark">
-            <div class="theme-swatch theme-swatch-neon">
-              <span class="swatch-bar"></span>
-              <span class="swatch-line"></span>
-              <span class="swatch-line short"></span>
-            </div>
-            <div class="theme-option-info">
-              <strong>Giao diện Tối Neon</strong>
-              <span>Nền xanh tím đậm, nhấn vàng – cyan – hồng</span>
-            </div>
-          </button>
+        <div class="settings-block">
+          <label class="settings-label">Chọn giao diện hiển thị</label>
+          <div class="theme-picker">
+            <button type="button" class="theme-option" data-theme-choice="light" id="theme-opt-light">
+              <div class="theme-swatch theme-swatch-light">
+                <span class="swatch-bar"></span>
+                <span class="swatch-line"></span>
+                <span class="swatch-line short"></span>
+              </div>
+              <div class="theme-option-info">
+                <strong>Giao diện Sáng</strong>
+                <span>Nền sáng, thanh xanh dương – vàng</span>
+              </div>
+            </button>
+
+            <button type="button" class="theme-option" data-theme-choice="dark-neon" id="theme-opt-dark">
+              <div class="theme-swatch theme-swatch-neon">
+                <span class="swatch-bar"></span>
+                <span class="swatch-line"></span>
+                <span class="swatch-line short"></span>
+              </div>
+              <div class="theme-option-info">
+                <strong>Giao diện Tối Neon</strong>
+                <span>Nền xanh tím đậm, nhấn vàng – cyan – hồng</span>
+              </div>
+            </button>
+          </div>
         </div>
       </div>
       <div class="modal-foot">
@@ -369,7 +372,7 @@
     </div>
   </div>
 
-  <!-- Modal: Đổi mật khẩu (mở từ trang Quản trị) -->
+  <!-- Modal: Đổi mật khẩu -->
   <div id="password-modal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-backdrop" data-close="password-modal"></div>
     <div class="modal-dialog modal-sm">

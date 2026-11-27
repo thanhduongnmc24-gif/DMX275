@@ -27,7 +27,7 @@
   --radius: 12px;
 }
 
-/* ==================== GIAO DIỆN 2: TỐI NEON (KIỂU TRADEDMX) ==================== */
+/* ==================== GIAO DIỆN 2: TỐI NEON ==================== */
 html[data-theme='dark-neon'] {
   --primary: #38bdf8;
   --primary-dark: #0284c7;
@@ -89,7 +89,7 @@ body {
 
 .muted {
   color: var(--muted);
-  font-size: 0.88rem;
+  font-size: 0.86rem;
 }
 
 /* ==================== LOGIN SCREEN ==================== */
@@ -154,7 +154,7 @@ html[data-theme='dark-neon'] .login-screen {
   font-size: 0.9rem;
 }
 
-/* ==================== TOPBAR ==================== */
+/* ==================== TOPBAR & DÒNG CHỮ CHẠY QUA CHẠY LẠI ==================== */
 .topbar {
   position: sticky;
   top: 0;
@@ -171,18 +171,10 @@ html[data-theme='dark-neon'] .login-screen {
   max-width: 1100px;
   margin: 0 auto;
   height: 54px;
-  padding: 0 12px;
+  padding: 0 10px 0 8px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.topbar-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
+  gap: 8px;
 }
 
 .menu-trigger {
@@ -203,33 +195,46 @@ html[data-theme='dark-neon'] .login-screen {
   background: rgba(255, 255, 255, 0.18);
 }
 
-.topbar-title {
-  font-weight: 700;
-  font-size: 1.08rem;
-  white-space: nowrap;
+.marquee-wrap {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
+  position: relative;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  mask-image: linear-gradient(90deg, transparent 0%, #000 4%, #000 96%, transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 4%, #000 96%, transparent 100%);
 }
 
-html[data-theme='dark-neon'] .topbar-title {
+.marquee-track {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  will-change: transform;
+  animation: marquee-bounce 11s ease-in-out infinite alternate;
+}
+
+.marquee-text {
+  display: inline-block;
+  padding: 0 14px;
+  font-weight: 700;
+  font-size: 0.98rem;
+  letter-spacing: 0.01em;
+  color: #ffffff;
+}
+
+html[data-theme='dark-neon'] .marquee-text {
   color: var(--accent);
 }
 
-.btn-topbar-accent {
-  background: var(--accent);
-  color: #111827;
-  border: none;
-  border-radius: 9px;
-  padding: 7px 13px;
-  font-size: 0.86rem;
-  font-weight: 700;
-  cursor: pointer;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.btn-topbar-accent:active {
-  opacity: 0.88;
+@keyframes marquee-bounce {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(var(--marquee-shift, -35%));
+  }
 }
 
 /* ==================== SIDE DRAWER MENU ==================== */
@@ -907,11 +912,33 @@ html[data-theme='dark-neon'] .stat-box strong {
   gap: 6px;
 }
 
-/* ==================== THEME PICKER (CÀI ĐẶT GIAO DIỆN) ==================== */
+/* ==================== SETTINGS MODAL ==================== */
+.settings-block {
+  margin-bottom: 18px;
+}
+
+.settings-block:last-child {
+  margin-bottom: 0;
+}
+
+.settings-label {
+  display: block;
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--title-color);
+  margin-bottom: 8px;
+}
+
+.marquee-input-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 5px;
+}
+
 .theme-picker {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 .theme-option {
