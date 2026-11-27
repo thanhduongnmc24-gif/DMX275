@@ -455,7 +455,7 @@ textarea:focus {
   color: var(--danger);
 }
 
-/* ==================== POSTS LIST (ẢNH NHỎ XẾP HÀNG NGANG) ==================== */
+/* ==================== POSTS LIST (ẢNH NHỎ 1 HÀNG NGANG DUY NHẤT) ==================== */
 .posts-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
@@ -527,13 +527,15 @@ textarea:focus {
   word-break: break-word;
 }
 
-/* Hàng ngang ô ảnh nhỏ ngoài danh sách bài viết */
+/* Chỉ nằm trên đúng 1 hàng ngang duy nhất, vừa bao nhiêu ô hiện bấy nhiêu */
 .horizontal-thumbs {
   display: flex;
   flex-direction: row;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 6px;
   margin-top: 2px;
+  overflow: hidden;
+  max-width: 100%;
 }
 
 .mini-thumb-tile {
@@ -607,7 +609,6 @@ textarea:focus {
   overflow-wrap: anywhere;
 }
 
-/* Chừa lề phải cho nội dung khi có dải ảnh dọc cố định bên phải */
 #view-detail.has-dock-thumbs .detail-nav,
 #view-detail.has-dock-thumbs .detail-card {
   width: calc(100% - 62px);
@@ -637,7 +638,6 @@ textarea:focus {
   color: #1e293b;
 }
 
-/* Dải ảnh dọc ghim cố định mép phải màn hình khi đang xem bài viết */
 .detail-gallery-wrap {
   position: fixed;
   right: 8px;

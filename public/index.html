@@ -162,7 +162,7 @@
           <h1 id="detail-title" class="detail-title"></h1>
           <div id="detail-content" class="detail-content"></div>
           <div id="detail-gallery-wrap" class="detail-gallery-wrap hidden">
-            <h3 class="gallery-heading">Hình ảnh đính kèm (<span id="detail-img-count">0</span>)</h3>
+            <h3 class="gallery-heading"><span id="detail-img-count">0</span> ảnh</h3>
             <div id="detail-gallery" class="detail-gallery"></div>
           </div>
         </article>
@@ -296,7 +296,7 @@
             <div class="upload-dropzone" id="upload-dropzone">
               <input id="post-images-input" type="file" accept="image/*" multiple />
               <p>Bấm để chọn ảnh từ máy</p>
-              <small class="muted">Tự động nén WebP để tiết kiệm dung lượng 2 GB R2</small>
+              <small class="muted">Giữ nguyên kích thước ảnh gốc (tối đa 15 MB/ảnh)</small>
             </div>
             <div id="new-images-preview" class="preview-grid"></div>
           </div>
@@ -339,7 +339,7 @@
     </div>
   </div>
 
-  <!-- Lightbox phóng to ảnh (tải ảnh qua button để không bị kẹt màn hình trên iOS PWA) -->
+  <!-- Lightbox phóng to ảnh -->
   <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true">
     <button class="lightbox-close" id="lightbox-close" aria-label="Đóng">&times;</button>
     <button class="lightbox-nav lightbox-prev" id="lightbox-prev" aria-label="Ảnh trước">&#8249;</button>

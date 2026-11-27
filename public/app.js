@@ -64,37 +64,15 @@ async function apiFetch(url, options = {}) {
   return data;
 }
 
-async function compressImageToWebp(file, maxDimension = 1600, quality = 0.82) {
-  if (!file.type.startsWith('image/') || file.type === 'image/gif') {
-    return file;
+/**
+ * Giữ nguyên file gốc khi lưu ảnh; chỉ chuyển sang JPG nếu ảnh cũ là WebP để iPhone lưu thẳng vào Album Ảnh
+ */
+async function prepareShareImageFile(blob, filename) {
+  const safeName = filename || `anh-${Date.now()}.jpg`;
+  if (blob.type && blob.type !== 'image/webp') {
+    return new File([blob], safeName, { type: blob.type });
   }
-  try {
-    const bitmap = await createImageBitmap(file);
-    let { width, height } = bitmap;
-    if (width > maxDimension || height > maxDimension) {
-      const ratio = Math.min(maxDimension / width, maxDimension / height);
-      width = Math.round(width * ratio);
-      height = Math.round(height * ratio);
-    }
-
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(bitmap, 0, 0, width, height);
-    bitmap.close();
-
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', quality));
-    if (!blob || blob.size >= file.size) return file;
-
-    const baseName = (file.name || 'image').replace(/\.[^.]+$/, '');
-    return new File([blob], `${baseName}.webp`, { type: 'image/webp' });
-  } catch {
-    return file;
-  }
-}
-
-async function blobToJpgFile(blob, baseName) {
+  const baseName = safeName.replace(/\.[^.]+$/, '');
   try {
     const bitmap = await createImageBitmap(blob);
     const canvas = document.createElement('canvas');
@@ -105,14 +83,14 @@ async function blobToJpgFile(blob, baseName) {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(bitmap, 0, 0);
     bitmap.close();
-    const jpgBlob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+    const jpgBlob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.95));
     if (jpgBlob) {
       return new File([jpgBlob], `${baseName}.jpg`, { type: 'image/jpeg' });
     }
   } catch {
     // Fallback giữ nguyên blob gốc
   }
-  return new File([blob], `${baseName}.webp`, { type: blob.type || 'image/webp' });
+  return new File([blob], safeName, { type: blob.type || 'image/jpeg' });
 }
 
 /* ==================== PWA SERVICE WORKER ==================== */
@@ -297,7 +275,6 @@ function renderPostsGrid() {
     })
     .join('');
 
-  // Bấm vào ô ảnh nhỏ xếp ngang trên thẻ bài viết -> phóng to ngay
   grid.querySelectorAll('.mini-thumb-tile[data-thumb-post]').forEach((tile) => {
     tile.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -311,7 +288,6 @@ function renderPostsGrid() {
     });
   });
 
-  // Bấm vào bài viết -> mở chi tiết
   grid.querySelectorAll('.post-card').forEach((card) => {
     card.addEventListener('click', () => {
       window.location.hash = `#post-${card.dataset.postId}`;
@@ -362,7 +338,6 @@ async function loadPostDetail(postId) {
     } else {
       wrap.classList.remove('hidden');
       detailSection.classList.add('has-dock-thumbs');
-      // Rút gọn tiêu đề cột dọc bên phải thành số lượng ảnh (vd: "3 ảnh")
       const heading = wrap.querySelector('.gallery-heading');
       if (heading) {
         heading.innerHTML = `<span id="detail-img-count">${imgs.length}</span> ảnh`;
@@ -382,7 +357,7 @@ async function loadPostDetail(postId) {
   }
 }
 
-/* ==================== CREATE / EDIT / DELETE POST ==================== */
+/* ==================== CREATE / EDIT / DELETE POST (GIỮ ẢNH GỐC) ==================== */
 function openPostModal(post = null) {
   closeDrawer();
   state.selectedFiles = [];
@@ -477,7 +452,7 @@ async function handlePostSubmit(e) {
 
   btn.disabled = true;
   const oldText = btn.textContent;
-  btn.textContent = state.selectedFiles.length > 0 ? 'Đang nén & tải ảnh...' : 'Đang lưu...';
+  btn.textContent = state.selectedFiles.length > 0 ? 'Đang tải ảnh gốc...' : 'Đang lưu...';
 
   try {
     const formData = new FormData();
@@ -489,9 +464,9 @@ async function handlePostSubmit(e) {
       formData.append('remove_image_ids', Array.from(state.removedImageIds).join(','));
     }
 
+    // Giữ nguyên file ảnh gốc, không nén
     for (const rawFile of state.selectedFiles) {
-      const compressed = await compressImageToWebp(rawFile);
-      formData.append('images', compressed, compressed.name);
+      formData.append('images', rawFile, rawFile.name);
     }
 
     const url = editId ? `/api/posts/${editId}` : '/api/posts';
@@ -656,8 +631,7 @@ async function saveCurrentLightboxImage() {
     const res = await fetch(img.url, { credentials: 'same-origin' });
     if (!res.ok) throw new Error('Không thể tải ảnh.');
     const blob = await res.blob();
-    const baseName = (img.filename || `anh-${Date.now()}`).replace(/\.[^.]+$/, '');
-    const file = await blobToJpgFile(blob, baseName);
+    const file = await prepareShareImageFile(blob, img.filename);
 
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       await navigator.share({ files: [file] });
