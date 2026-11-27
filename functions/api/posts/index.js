@@ -1,5 +1,6 @@
 import { jsonResponse, requireAuth } from '../../_lib/auth.js';
 import { enforceR2Quota, uploadImageToR2 } from '../../_lib/r2.js';
+import { notifyNewPost } from '../../_lib/webpush.js';
 
 export async function onRequestGet(context) {
   const { request, env } = context;
@@ -144,23 +145,27 @@ export async function onRequestPost(context) {
     );
   }
 
-  // Tự động kiểm tra và dọn ảnh cũ nếu tổng dung lượng R2 vượt 2 GB
   const quota = await enforceR2Quota(env);
+
+  const createdPost = {
+    id: postId,
+    title,
+    content,
+    category,
+    author_id: auth.user.id,
+    author_username: auth.user.username,
+    author_name: auth.user.display_name,
+    created_at: now,
+    updated_at: now,
+    images: uploadedImages,
+  };
+
+  // Gửi thông báo đẩy chạy nền (không làm chậm phản hồi khi đăng bài)
+  context.waitUntil(notifyNewPost(env, createdPost, auth.user.id).catch(() => {}));
 
   return jsonResponse(
     {
-      post: {
-        id: postId,
-        title,
-        content,
-        category,
-        author_id: auth.user.id,
-        author_username: auth.user.username,
-        author_name: auth.user.display_name,
-        created_at: now,
-        updated_at: now,
-        images: uploadedImages,
-      },
+      post: createdPost,
       storage: quota,
     },
     201
