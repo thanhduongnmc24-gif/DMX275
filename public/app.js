@@ -770,12 +770,14 @@ async function refreshPushUI() {
   try {
     const reg = await navigator.serviceWorker.ready;
     const sub = await reg.pushManager.getSubscription();
+    const testBtn = $('btn-test-push');
     if (sub && Notification.permission === 'granted') {
       statusEl.textContent = 'Đang bật thông báo trên máy này';
       btn.disabled = false;
       btn.textContent = 'Tắt thông báo';
       btn.classList.remove('btn-primary');
       btn.classList.add('btn-danger-outline');
+      if (testBtn) testBtn.classList.remove('hidden');
     } else if (Notification.permission === 'denied') {
       statusEl.textContent = 'Đã bị chặn (hãy mở lại trong Cài đặt điện thoại)';
       btn.disabled = true;
@@ -786,6 +788,7 @@ async function refreshPushUI() {
       btn.textContent = 'Bật thông báo';
       btn.classList.remove('btn-danger-outline');
       btn.classList.add('btn-primary');
+      if (testBtn) testBtn.classList.add('hidden');
     }
   } catch {
     statusEl.textContent = 'Chưa sẵn sàng';
@@ -841,6 +844,23 @@ async function togglePushNotification() {
 }
 
 $('btn-toggle-push').addEventListener('click', togglePushNotification);
+
+async function sendTestPush() {
+  const btn = $('btn-test-push');
+  btn.disabled = true;
+  btn.textContent = 'Đang gửi...';
+  try {
+    await apiFetch('/api/push/test', { method: 'POST' });
+    showToast('Đã gửi thông báo thử! Kiểm tra thanh thông báo điện thoại.');
+  } catch (err) {
+    showToast(err.message || 'Gửi thông báo thử thất bại.');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Gửi thử';
+  }
+}
+$('btn-test-push').addEventListener('click', sendTestPush);
+
 
 $('nav-settings').addEventListener('click', () => {
   closeDrawer();

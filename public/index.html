@@ -341,7 +341,10 @@
           <label class="settings-label">Thông báo bài viết mới</label>
           <div class="push-setting-row">
             <span id="push-status-text" class="muted">Đang kiểm tra...</span>
-            <button type="button" class="btn btn-primary btn-sm" id="btn-toggle-push">Bật thông báo</button>
+            <div style="display:flex;gap:6px;flex-shrink:0">
+              <button type="button" class="btn btn-ghost btn-sm hidden" id="btn-test-push">Gửi thử</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-toggle-push">Bật thông báo</button>
+            </div>
           </div>
           <small class="muted" id="push-hint-text">Trên iPhone, hãy mở app từ biểu tượng ngoài màn hình chính (PWA) để bật thông báo.</small>
         </div>
