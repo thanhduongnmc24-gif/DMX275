@@ -94,9 +94,6 @@ async function compressImageToWebp(file, maxDimension = 1600, quality = 0.82) {
   }
 }
 
-/**
- * Chuyển Blob WebP sang JPG để iPhone hiển thị nút "Lưu hình ảnh" vào Album Ảnh trên Share Sheet
- */
 async function blobToJpgFile(blob, baseName) {
   try {
     const bitmap = await createImageBitmap(blob);
@@ -210,6 +207,28 @@ async function handleRoute() {
   await loadPosts();
 }
 
+/* ==================== HELPER: RENDER Ô ẢNH NHỎ XẾP DỌC ==================== */
+function buildVerticalThumbRowsHtml(images, postIdAttr = '') {
+  return images
+    .map((img, idx) => {
+      const label = img.filename ? escapeHtml(img.filename) : `Ảnh đính kèm #${idx + 1}`;
+      const sizeText = img.size_bytes ? ` (${formatBytes(img.size_bytes)})` : '';
+      return `
+        <div class="mini-thumb-row" ${postIdAttr} data-img-idx="${idx}">
+          <div class="mini-thumb-box">
+            <img src="${escapeHtml(img.url)}" alt="${label}" loading="lazy"
+                 onerror="this.parentElement.innerHTML='<div class=\\'gallery-expired\\'>Đã xóa</div>'" />
+          </div>
+          <div class="mini-thumb-info">
+            <span class="mini-thumb-name">${label}${sizeText}</span>
+            <span class="mini-thumb-hint">Bấm để phóng to</span>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+}
+
 /* ==================== POSTS LIST & DETAIL ==================== */
 async function loadPosts(page = state.pagination.page) {
   const params = new URLSearchParams({ page: String(page), limit: '18' });
@@ -256,19 +275,14 @@ function renderPostsGrid() {
   empty.classList.add('hidden');
   grid.innerHTML = state.posts
     .map((p) => {
-      const firstImg = p.images && p.images[0];
-      const imgCount = p.images ? p.images.length : 0;
-      const thumbHtml = firstImg
-        ? `<div class="post-thumb-wrap">
-             <img src="${escapeHtml(firstImg.url)}" alt="${escapeHtml(p.title)}" loading="lazy"
-                  onerror="this.parentElement.innerHTML='<div class=\\'gallery-expired\\'>Ảnh đã quá hạn lưu trữ</div>'" />
-             ${imgCount > 1 ? `<span class="img-count-badge">+${imgCount} ảnh</span>` : ''}
-           </div>`
-        : '';
+      const imgs = p.images || [];
+      const thumbsHtml =
+        imgs.length > 0
+          ? `<div class="vertical-thumbs">${buildVerticalThumbRowsHtml(imgs, `data-thumb-post="${p.id}"`)}</div>`
+          : '';
 
       return `
         <article class="post-card" data-post-id="${p.id}">
-          ${thumbHtml}
           <div class="post-card-body">
             <div class="post-card-meta">
               <span class="tag">${escapeHtml(p.category || 'Chung')}</span>
@@ -276,9 +290,10 @@ function renderPostsGrid() {
             </div>
             <h2 class="post-card-title">${escapeHtml(p.title)}</h2>
             <p class="post-card-excerpt">${escapeHtml(p.content)}</p>
+            ${thumbsHtml}
             <div class="post-card-meta">
               <span>${escapeHtml(p.author_name || p.author_username || 'Ẩn danh')}</span>
-              ${imgCount > 0 ? `<span>${imgCount} ảnh</span>` : ''}
+              ${imgs.length > 0 ? `<span>${imgs.length} ảnh đính kèm</span>` : ''}
             </div>
           </div>
         </article>
@@ -286,6 +301,21 @@ function renderPostsGrid() {
     })
     .join('');
 
+  // Bấm vào ô ảnh nhỏ trên thẻ bài viết -> phóng to ngay (không nhảy trang)
+  grid.querySelectorAll('.mini-thumb-row[data-thumb-post]').forEach((row) => {
+    row.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!row.querySelector('img')) return;
+      const postId = Number(row.dataset.thumbPost);
+      const idx = Number(row.dataset.imgIdx);
+      const post = state.posts.find((x) => x.id === postId);
+      if (post && post.images && post.images.length > 0) {
+        openLightbox(post.images, idx);
+      }
+    });
+  });
+
+  // Bấm vào phần còn lại của thẻ -> xem chi tiết bài viết
   grid.querySelectorAll('.post-card').forEach((card) => {
     card.addEventListener('click', () => {
       window.location.hash = `#post-${card.dataset.postId}`;
@@ -334,21 +364,12 @@ async function loadPostDetail(postId) {
     } else {
       wrap.classList.remove('hidden');
       $('detail-img-count').textContent = String(imgs.length);
-      gallery.innerHTML = imgs
-        .map(
-          (img, idx) => `
-          <div class="gallery-item" data-idx="${idx}">
-            <img src="${escapeHtml(img.url)}" alt="${escapeHtml(img.filename)}" loading="lazy"
-                 onerror="this.parentElement.innerHTML='<div class=\\'gallery-expired\\'>Ảnh đã được tự động dọn dẹp (quá 2 GB)</div>'" />
-          </div>
-        `
-        )
-        .join('');
+      gallery.innerHTML = buildVerticalThumbRowsHtml(imgs);
 
-      gallery.querySelectorAll('.gallery-item').forEach((item) => {
-        item.addEventListener('click', () => {
-          if (!item.querySelector('img')) return;
-          openLightbox(imgs, Number(item.dataset.idx));
+      gallery.querySelectorAll('.mini-thumb-row').forEach((row) => {
+        row.addEventListener('click', () => {
+          if (!row.querySelector('img')) return;
+          openLightbox(imgs, Number(row.dataset.imgIdx));
         });
       });
     }
@@ -635,13 +656,11 @@ async function saveCurrentLightboxImage() {
     const baseName = (img.filename || `anh-${Date.now()}`).replace(/\.[^.]+$/, '');
     const file = await blobToJpgFile(blob, baseName);
 
-    // Trên iPhone/Android PWA: dùng Share Sheet gốc để bấm "Lưu hình ảnh" mà không rời khỏi app
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       await navigator.share({ files: [file] });
       return;
     }
 
-    // Trên máy tính: tải file trực tiếp
     const blobUrl = URL.createObjectURL(file);
     const a = document.createElement('a');
     a.href = blobUrl;
