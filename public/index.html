@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cổng Thông Tin Nội Bộ</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Màn hình đăng nhập -->
+  <div id="login-screen" class="login-screen hidden">
+    <div class="login-card">
+      <div class="brand-badge">PORTAL NỘI BỘ</div>
+      <h1>Đăng nhập hệ thống</h1>
+      <p class="subtitle">Sử dụng tài khoản được Admin cấp để xem và quản lý bài viết.</p>
+      <form id="login-form">
+        <div class="field">
+          <label for="login-username">Tên đăng nhập</label>
+          <input id="login-username" type="text" autocomplete="username" required placeholder="Nhập tên đăng nhập..." />
+        </div>
+        <div class="field">
+          <label for="login-password">Mật khẩu</label>
+          <input id="login-password" type="password" autocomplete="current-password" required placeholder="Nhập mật khẩu..." />
+        </div>
+        <div id="login-error" class="alert alert-error hidden"></div>
+        <button type="submit" class="btn btn-primary btn-full" id="login-submit-btn">Đăng nhập</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Ứng dụng chính sau khi đăng nhập -->
+  <div id="app-shell" class="app-shell hidden">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a href="#home" class="brand" id="brand-home">
+          <span class="brand-dot"></span>
+          <span>Cổng Bài Viết</span>
+        </a>
+        <div class="topbar-actions">
+          <button class="btn btn-primary btn-sm hidden" id="btn-new-post">+ Đăng bài</button>
+          <button class="btn btn-ghost btn-sm hidden" id="btn-admin-view">Quản trị</button>
+          <button class="btn btn-ghost btn-sm" id="btn-change-pass">Đổi MK</button>
+          <div class="user-pill">
+            <span id="current-user-name">User</span>
+            <span class="role-badge" id="current-user-role">user</span>
+          </div>
+          <button class="btn btn-danger-outline btn-sm" id="btn-logout">Thoát</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- View: Danh sách bài viết -->
+      <section id="view-list" class="view-section">
+        <div class="toolbar">
+          <div class="search-box">
+            <input id="search-input" type="search" placeholder="Tìm theo tiêu đề hoặc nội dung bài viết..." />
+            <button id="btn-search" class="btn btn-primary">Tìm</button>
+          </div>
+          <div class="toolbar-right">
+            <select id="category-filter" aria-label="Lọc danh mục">
+              <option value="ALL">Tất cả danh mục</option>
+            </select>
+            <button id="btn-export-csv" class="btn btn-ghost btn-sm" title="Xuất danh sách bài viết ra CSV">Xuất CSV</button>
+          </div>
+        </div>
+
+        <div id="posts-grid" class="posts-grid"></div>
+        <div id="posts-empty" class="empty-state hidden">
+          Chưa có bài viết nào phù hợp.
+        </div>
+        <div id="pagination" class="pagination hidden"></div>
+      </section>
+
+      <!-- View: Chi tiết bài viết -->
+      <section id="view-detail" class="view-section hidden">
+        <div class="detail-nav">
+          <button id="btn-back-list" class="btn btn-ghost btn-sm">&larr; Quay lại danh sách</button>
+          <div id="detail-owner-actions" class="detail-owner-actions hidden">
+            <button id="btn-edit-post" class="btn btn-ghost btn-sm">Sửa bài</button>
+            <button id="btn-delete-post" class="btn btn-danger-outline btn-sm">Xóa bài</button>
+          </div>
+        </div>
+        <article class="detail-card">
+          <div class="detail-meta">
+            <span id="detail-category" class="tag">Chung</span>
+            <span id="detail-author"></span>
+            <span id="detail-date"></span>
+          </div>
+          <h1 id="detail-title" class="detail-title"></h1>
+          <div id="detail-content" class="detail-content"></div>
+          <div id="detail-gallery-wrap" class="detail-gallery-wrap hidden">
+            <h3 class="gallery-heading">Hình ảnh đính kèm (<span id="detail-img-count">0</span>)</h3>
+            <div id="detail-gallery" class="detail-gallery"></div>
+          </div>
+        </article>
+      </section>
+
+      <!-- View: Quản trị Admin -->
+      <section id="view-admin" class="view-section hidden">
+        <div class="detail-nav">
+          <button id="btn-admin-back" class="btn btn-ghost btn-sm">&larr; Về trang bài viết</button>
+          <h2 class="section-heading">Bảng điều khiển Admin</h2>
+        </div>
+
+        <!-- Thống kê dung lượng R2 (2 GB) -->
+        <div class="admin-card">
+          <div class="admin-card-head">
+            <div>
+              <h3>Dung lượng lưu trữ ảnh (Cloudflare R2)</h3>
+              <p class="muted">Tự động xóa ảnh cũ nhất khi vượt ngưỡng 2 GB (dọn về ~1.8 GB).</p>
+            </div>
+            <button id="btn-prune-r2" class="btn btn-ghost btn-sm">Kiểm tra &amp; Dọn ngay</button>
+          </div>
+          <div class="storage-stats">
+            <div class="stat-box">
+              <span class="stat-label">Đã dùng / Giới hạn</span>
+              <strong id="stat-r2-used">0 MB / 2.00 GB</strong>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Tổng số ảnh</span>
+              <strong id="stat-img-count">0</strong>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Tổng bài viết</span>
+              <strong id="stat-post-count">0</strong>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Tổng tài khoản</span>
+              <strong id="stat-user-count">0</strong>
+            </div>
+          </div>
+          <div class="progress-track">
+            <div id="storage-bar" class="progress-bar" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <!-- Form cấp tài khoản mới -->
+        <div class="admin-card">
+          <h3>Cấp tài khoản mới</h3>
+          <form id="create-user-form" class="grid-form">
+            <div class="field">
+              <label for="new-username">Tên đăng nhập *</label>
+              <input id="new-username" type="text" required placeholder="vd: nv_nam" />
+            </div>
+            <div class="field">
+              <label for="new-display-name">Tên hiển thị</label>
+              <input id="new-display-name" type="text" placeholder="vd: Nguyễn Văn Nam" />
+            </div>
+            <div class="field">
+              <label for="new-password">Mật khẩu *</label>
+              <input id="new-password" type="password" required minlength="6" placeholder="Tối thiểu 6 ký tự" />
+            </div>
+            <div class="field">
+              <label for="new-role">Vai trò</label>
+              <select id="new-role">
+                <option value="user">Tài khoản thường</option>
+                <option value="admin">Admin</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="new-can-post">Quyền đăng bài</label>
+              <select id="new-can-post">
+                <option value="1">Được đăng &amp; xem bài</option>
+                <option value="0">Chỉ được xem bài</option>
+              </select>
+            </div>
+            <div class="field field-submit">
+              <button type="submit" class="btn btn-primary btn-full">Tạo tài khoản</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- Danh sách tài khoản -->
+        <div class="admin-card">
+          <h3>Danh sách tài khoản</h3>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Tài khoản</th>
+                  <th>Tên hiển thị</th>
+                  <th>Vai trò</th>
+                  <th>Quyền đăng</th>
+                  <th>Bài viết</th>
+                  <th>Trạng thái</th>
+                  <th>Thao tác</th>
+                </tr>
+              </thead>
+              <tbody id="users-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal: Tạo / Sửa bài viết -->
+  <div id="post-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close="post-modal"></div>
+    <div class="modal-dialog modal-lg">
+      <div class="modal-head">
+        <h3 id="post-modal-title">Đăng bài viết mới</h3>
+        <button class="icon-btn" data-close="post-modal" aria-label="Đóng">&times;</button>
+      </div>
+      <form id="post-form">
+        <input type="hidden" id="post-edit-id" value="" />
+        <div class="modal-body">
+          <div class="field-row">
+            <div class="field flex-2">
+              <label for="post-title">Tiêu đề *</label>
+              <input id="post-title" type="text" required placeholder="Nhập tiêu đề bài viết..." />
+            </div>
+            <div class="field flex-1">
+              <label for="post-category">Danh mục</label>
+              <input id="post-category" type="text" value="Chung" placeholder="vd: Thông báo, Khuyến mãi..." />
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="post-content">Nội dung *</label>
+            <textarea id="post-content" rows="7" required placeholder="Nhập nội dung bài viết..."></textarea>
+          </div>
+
+          <!-- Ảnh hiện có khi sửa bài -->
+          <div id="existing-images-section" class="field hidden">
+            <label>Ảnh hiện có (bấm &times; để gỡ khỏi bài)</label>
+            <div id="existing-images-list" class="preview-grid"></div>
+          </div>
+
+          <!-- Chọn 1 hoặc nhiều ảnh mới -->
+          <div class="field">
+            <label for="post-images-input">Thêm hình ảnh (chọn 1 hoặc nhiều ảnh, tự động nén sang WebP)</label>
+            <div class="upload-dropzone" id="upload-dropzone">
+              <input id="post-images-input" type="file" accept="image/*" multiple />
+              <p>Bấm để chọn ảnh hoặc kéo thả nhiều ảnh vào đây</p>
+              <small class="muted">Ảnh được nén tối ưu ngay trên trình duyệt để tiết kiệm dung lượng 2 GB R2</small>
+            </div>
+            <div id="new-images-preview" class="preview-grid"></div>
+          </div>
+
+          <div id="post-form-error" class="alert alert-error hidden"></div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-ghost" data-close="post-modal">Hủy</button>
+          <button type="submit" class="btn btn-primary" id="post-submit-btn">Đăng bài</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Đổi mật khẩu cá nhân -->
+  <div id="password-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close="password-modal"></div>
+    <div class="modal-dialog modal-sm">
+      <div class="modal-head">
+        <h3>Đổi mật khẩu</h3>
+        <button class="icon-btn" data-close="password-modal" aria-label="Đóng">&times;</button>
+      </div>
+      <form id="password-form">
+        <div class="modal-body">
+          <div class="field">
+            <label for="cur-password">Mật khẩu hiện tại</label>
+            <input id="cur-password" type="password" required />
+          </div>
+          <div class="field">
+            <label for="next-password">Mật khẩu mới (tối thiểu 6 ký tự)</label>
+            <input id="next-password" type="password" required minlength="6" />
+          </div>
+          <div id="pass-form-error" class="alert alert-error hidden"></div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-ghost" data-close="password-modal">Hủy</button>
+          <button type="submit" class="btn btn-primary">Lưu mật khẩu</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Lightbox xem ảnh phóng to -->
+  <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true">
+    <button class="lightbox-close" id="lightbox-close" aria-label="Đóng">&times;</button>
+    <button class="lightbox-nav lightbox-prev" id="lightbox-prev" aria-label="Ảnh trước">&#8249;</button>
+    <div class="lightbox-stage">
+      <img id="lightbox-img" src="" alt="Xem ảnh phóng to" />
+      <div class="lightbox-caption">
+        <span id="lightbox-counter">1 / 1</span>
+        <a id="lightbox-download" href="#" download class="btn btn-sm btn-ghost">Tải ảnh</a>
+      </div>
+    </div>
+    <button class="lightbox-nav lightbox-next" id="lightbox-next" aria-label="Ảnh sau">&#8250;</button>
+  </div>
+
+  <!-- Thông báo nổi (Toast) -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

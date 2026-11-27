@@ -1,0 +1,24 @@
+# Cấu hình mẫu cho Cloudflare Pages (dùng khi chạy local bằng wrangler hoặc tham khảo tên Binding)
+name = "cf-pages-portal"
+compatibility_date = "2026-01-01"
+pages_build_output_dir = "public"
+
+# Giới hạn dung lượng R2 (đơn vị: bytes)
+# Mặc định: 2 GB = 2147483648 bytes; khi chạm 2 GB sẽ xóa ảnh cũ nhất cho đến khi còn ~1.8 GB
+[vars]
+R2_MAX_BYTES = "2147483648"
+R2_TARGET_BYTES = "1932735283"
+
+# Khi deploy trên Cloudflare Dashboard, hãy gắn Binding tương ứng ở mục Settings -> Bindings:
+# 1. D1 database binding name: DB
+# 2. R2 bucket binding name: BUCKET
+# 3. Environment variables (Encrypted): JWT_SECRET, ADMIN_USER, ADMIN_PASS
+
+[[d1_databases]]
+binding = "DB"
+database_name = "portal-db"
+database_id = "THAY_BANG_DATABASE_ID_CUA_BAN"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "portal-images"

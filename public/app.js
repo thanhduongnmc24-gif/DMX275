@@ -1,0 +1,769 @@
+const state = {
+  user: null,
+  posts: [],
+  categories: [],
+  pagination: { page: 1, total_pages: 1, total: 0 },
+  query: '',
+  category: 'ALL',
+  currentPost: null,
+  selectedFiles: [],
+  removedImageIds: new Set(),
+  lightboxImages: [],
+  lightboxIndex: 0,
+};
+
+const $ = (id) => document.getElementById(id);
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatDate(ms) {
+  if (!ms) return '';
+  const d = new Date(Number(ms));
+  return d.toLocaleString('vi-VN', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function formatBytes(bytes) {
+  const b = Number(bytes || 0);
+  if (b >= 1024 * 1024 * 1024) return `${(b / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+  if (b >= 1024) return `${(b / 1024).toFixed(1)} KB`;
+  return `${b} B`;
+}
+
+let toastTimer = null;
+function showToast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add('hidden'), 3600);
+}
+
+async function apiFetch(url, options = {}) {
+  const res = await fetch(url, {
+    credentials: 'same-origin',
+    ...options,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Lỗi máy chủ (${res.status})`);
+  }
+  return data;
+}
+
+/**
+ * Nén ảnh sang định dạng WebP ngay trên trình duyệt (cạnh dài tối đa 1600px, chất lượng 82%)
+ * giúp 2 GB R2 lưu được hàng nghìn ảnh và upload cực nhanh.
+ */
+async function compressImageToWebp(file, maxDimension = 1600, quality = 0.82) {
+  if (!file.type.startsWith('image/') || file.type === 'image/gif') {
+    return file;
+  }
+  try {
+    const bitmap = await createImageBitmap(file);
+    let { width, height } = bitmap;
+    if (width > maxDimension || height > maxDimension) {
+      const ratio = Math.min(maxDimension / width, maxDimension / height);
+      width = Math.round(width * ratio);
+      height = Math.round(height * ratio);
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    bitmap.close();
+
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', quality));
+    if (!blob) return file;
+
+    // Nếu file sau nén lớn hơn file gốc thì giữ file gốc
+    if (blob.size >= file.size) return file;
+
+    const baseName = (file.name || 'image').replace(/\.[^.]+$/, '');
+    return new File([blob], `${baseName}.webp`, { type: 'image/webp' });
+  } catch {
+    return file;
+  }
+}
+
+/* ==================== AUTH & BOOTSTRAP ==================== */
+
+async function checkSession() {
+  try {
+    const { user } = await apiFetch('/api/auth/me');
+    state.user = user;
+    enterApp();
+  } catch {
+    state.user = null;
+    $('app-shell').classList.add('hidden');
+    $('login-screen').classList.remove('hidden');
+  }
+}
+
+function enterApp() {
+  $('login-screen').classList.add('hidden');
+  $('app-shell').classList.remove('hidden');
+
+  $('current-user-name').textContent = state.user.display_name || state.user.username;
+  const roleEl = $('current-user-role');
+  roleEl.textContent = state.user.role === 'admin' ? 'Admin' : 'Thành viên';
+  roleEl.classList.toggle('admin', state.user.role === 'admin');
+
+  const canPost = state.user.role === 'admin' || state.user.can_post === 1;
+  $('btn-new-post').classList.toggle('hidden', !canPost);
+  $('btn-admin-view').classList.toggle('hidden', state.user.role !== 'admin');
+
+  handleRoute();
+}
+
+/* ==================== ROUTING (URL HASH) ==================== */
+
+function showView(viewId) {
+  for (const id of ['view-list', 'view-detail', 'view-admin']) {
+    $(id).classList.toggle('hidden', id !== viewId);
+  }
+}
+
+async function handleRoute() {
+  if (!state.user) return;
+  const hash = window.location.hash || '#home';
+
+  if (hash === '#admin' && state.user.role === 'admin') {
+    showView('view-admin');
+    await loadAdminDashboard();
+    return;
+  }
+
+  const postMatch = hash.match(/^#post-(\d+)$/);
+  if (postMatch) {
+    showView('view-detail');
+    await loadPostDetail(Number(postMatch[1]));
+    return;
+  }
+
+  showView('view-list');
+  await loadPosts();
+}
+
+/* ==================== POSTS LIST & DETAIL ==================== */
+
+async function loadPosts(page = state.pagination.page) {
+  const params = new URLSearchParams({
+    page: String(page),
+    limit: '18',
+  });
+  if (state.query) params.set('q', state.query);
+  if (state.category && state.category !== 'ALL') params.set('category', state.category);
+
+  try {
+    const data = await apiFetch(`/api/posts?${params.toString()}`);
+    state.posts = data.posts || [];
+    state.categories = data.categories || [];
+    state.pagination = data.pagination || { page: 1, total_pages: 1, total: 0 };
+
+    renderCategoryFilter();
+    renderPostsGrid();
+    renderPagination();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+function renderCategoryFilter() {
+  const select = $('category-filter');
+  const current = state.category;
+  select.innerHTML = '<option value="ALL">Tất cả danh mục</option>';
+  for (const cat of state.categories) {
+    const opt = document.createElement('option');
+    opt.value = cat;
+    opt.textContent = cat;
+    select.appendChild(opt);
+  }
+  select.value = state.categories.includes(current) ? current : 'ALL';
+}
+
+function renderPostsGrid() {
+  const grid = $('posts-grid');
+  const empty = $('posts-empty');
+
+  if (state.posts.length === 0) {
+    grid.innerHTML = '';
+    empty.classList.remove('hidden');
+    return;
+  }
+
+  empty.classList.add('hidden');
+  grid.innerHTML = state.posts
+    .map((p) => {
+      const firstImg = p.images && p.images[0];
+      const imgCount = p.images ? p.images.length : 0;
+      const thumbHtml = firstImg
+        ? `<div class="post-thumb-wrap">
+             <img src="${escapeHtml(firstImg.url)}" alt="${escapeHtml(p.title)}" loading="lazy"
+                  onerror="this.parentElement.innerHTML='<div class=\\'gallery-expired\\'>Ảnh đã quá hạn lưu trữ</div>'" />
+             ${imgCount > 1 ? `<span class="img-count-badge">+${imgCount} ảnh</span>` : ''}
+           </div>`
+        : '';
+
+      return `
+        <article class="post-card" data-post-id="${p.id}">
+          ${thumbHtml}
+          <div class="post-card-body">
+            <div class="post-card-meta">
+              <span class="tag">${escapeHtml(p.category || 'Chung')}</span>
+              <span>${escapeHtml(formatDate(p.created_at))}</span>
+            </div>
+            <h2 class="post-card-title">${escapeHtml(p.title)}</h2>
+            <p class="post-card-excerpt">${escapeHtml(p.content)}</p>
+            <div class="post-card-meta">
+              <span>Đăng bởi: ${escapeHtml(p.author_name || p.author_username || 'Ẩn danh')}</span>
+              ${imgCount > 0 ? `<span>${imgCount} ảnh</span>` : ''}
+            </div>
+          </div>
+        </article>
+      `;
+    })
+    .join('');
+
+  grid.querySelectorAll('.post-card').forEach((card) => {
+    card.addEventListener('click', () => {
+      window.location.hash = `#post-${card.dataset.postId}`;
+    });
+  });
+}
+
+function renderPagination() {
+  const el = $('pagination');
+  const { page, total_pages } = state.pagination;
+  if (total_pages <= 1) {
+    el.classList.add('hidden');
+    return;
+  }
+  el.classList.remove('hidden');
+  el.innerHTML = `
+    <button class="btn btn-ghost btn-sm" id="pg-prev" ${page <= 1 ? 'disabled' : ''}>&larr; Trước</button>
+    <span class="muted">Trang ${page} / ${total_pages}</span>
+    <button class="btn btn-ghost btn-sm" id="pg-next" ${page >= total_pages ? 'disabled' : ''}>Sau &rarr;</button>
+  `;
+  $('pg-prev')?.addEventListener('click', () => loadPosts(page - 1));
+  $('pg-next')?.addEventListener('click', () => loadPosts(page + 1));
+}
+
+async function loadPostDetail(postId) {
+  try {
+    const { post } = await apiFetch(`/api/posts/${postId}`);
+    state.currentPost = post;
+
+    $('detail-category').textContent = post.category || 'Chung';
+    $('detail-author').textContent = `Tác giả: ${post.author_name || post.author_username || 'Ẩn danh'}`;
+    $('detail-date').textContent = formatDate(post.created_at);
+    $('detail-title').textContent = post.title;
+    $('detail-content').textContent = post.content;
+
+    const canModify = state.user.role === 'admin' || post.author_id === state.user.id;
+    $('detail-owner-actions').classList.toggle('hidden', !canModify);
+
+    const imgs = post.images || [];
+    const wrap = $('detail-gallery-wrap');
+    const gallery = $('detail-gallery');
+
+    if (imgs.length === 0) {
+      wrap.classList.add('hidden');
+      gallery.innerHTML = '';
+    } else {
+      wrap.classList.remove('hidden');
+      $('detail-img-count').textContent = String(imgs.length);
+      gallery.innerHTML = imgs
+        .map(
+          (img, idx) => `
+          <div class="gallery-item" data-idx="${idx}">
+            <img src="${escapeHtml(img.url)}" alt="${escapeHtml(img.filename)}" loading="lazy"
+                 onerror="this.parentElement.innerHTML='<div class=\\'gallery-expired\\'>Ảnh đã được tự động dọn dẹp (quá giới hạn 2 GB)</div>'" />
+          </div>
+        `
+        )
+        .join('');
+
+      gallery.querySelectorAll('.gallery-item').forEach((item) => {
+        item.addEventListener('click', () => {
+          if (!item.querySelector('img')) return;
+          openLightbox(imgs, Number(item.dataset.idx));
+        });
+      });
+    }
+  } catch (err) {
+    showToast(err.message);
+    window.location.hash = '#home';
+  }
+}
+
+/* ==================== CREATE / EDIT / DELETE POST ==================== */
+
+function openPostModal(post = null) {
+  state.selectedFiles = [];
+  state.removedImageIds = new Set();
+  $('post-form-error').classList.add('hidden');
+  $('post-images-input').value = '';
+  $('new-images-preview').innerHTML = '';
+
+  if (post) {
+    $('post-modal-title').textContent = 'Chỉnh sửa bài viết';
+    $('post-submit-btn').textContent = 'Lưu thay đổi';
+    $('post-edit-id').value = String(post.id);
+    $('post-title').value = post.title;
+    $('post-category').value = post.category || 'Chung';
+    $('post-content').value = post.content;
+
+    const existingImgs = post.images || [];
+    if (existingImgs.length > 0) {
+      $('existing-images-section').classList.remove('hidden');
+      renderExistingImages(existingImgs);
+    } else {
+      $('existing-images-section').classList.add('hidden');
+    }
+  } else {
+    $('post-modal-title').textContent = 'Đăng bài viết mới';
+    $('post-submit-btn').textContent = 'Đăng bài';
+    $('post-edit-id').value = '';
+    $('post-title').value = '';
+    $('post-category').value = 'Chung';
+    $('post-content').value = '';
+    $('existing-images-section').classList.add('hidden');
+  }
+
+  $('post-modal').classList.remove('hidden');
+}
+
+function renderExistingImages(images) {
+  const container = $('existing-images-list');
+  const visible = images.filter((img) => !state.removedImageIds.has(img.id));
+  container.innerHTML = visible
+    .map(
+      (img) => `
+      <div class="preview-item">
+        <img src="${escapeHtml(img.url)}" alt="" />
+        <button type="button" class="preview-remove" data-remove-id="${img.id}" title="Gỡ ảnh">&times;</button>
+      </div>
+    `
+    )
+    .join('');
+
+  container.querySelectorAll('.preview-remove').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.removedImageIds.add(Number(btn.dataset.removeId));
+      renderExistingImages(images);
+    });
+  });
+}
+
+function renderNewFilesPreview() {
+  const container = $('new-images-preview');
+  container.innerHTML = '';
+  state.selectedFiles.forEach((file, index) => {
+    const url = URL.createObjectURL(file);
+    const item = document.createElement('div');
+    item.className = 'preview-item';
+    item.innerHTML = `
+      <img src="${url}" alt="" />
+      <button type="button" class="preview-remove" title="Bỏ ảnh này">&times;</button>
+    `;
+    item.querySelector('img').onload = () => URL.revokeObjectURL(url);
+    item.querySelector('.preview-remove').addEventListener('click', () => {
+      state.selectedFiles.splice(index, 1);
+      renderNewFilesPreview();
+    });
+    container.appendChild(item);
+  });
+}
+
+async function handlePostSubmit(e) {
+  e.preventDefault();
+  const errEl = $('post-form-error');
+  const btn = $('post-submit-btn');
+  errEl.classList.add('hidden');
+
+  const editId = $('post-edit-id').value;
+  const title = $('post-title').value.trim();
+  const category = $('post-category').value.trim() || 'Chung';
+  const content = $('post-content').value.trim();
+
+  btn.disabled = true;
+  const oldText = btn.textContent;
+  btn.textContent = state.selectedFiles.length > 0 ? 'Đang nén & tải ảnh...' : 'Đang lưu...';
+
+  try {
+    const formData = new FormData();
+    formData.append('title', title);
+    formData.append('category', category);
+    formData.append('content', content);
+
+    if (state.removedImageIds.size > 0) {
+      formData.append('remove_image_ids', Array.from(state.removedImageIds).join(','));
+    }
+
+    for (const rawFile of state.selectedFiles) {
+      const compressed = await compressImageToWebp(rawFile);
+      formData.append('images', compressed, compressed.name);
+    }
+
+    const url = editId ? `/api/posts/${editId}` : '/api/posts';
+    const method = editId ? 'PUT' : 'POST';
+    const data = await apiFetch(url, { method, body: formData });
+
+    $('post-modal').classList.add('hidden');
+    if (data.storage && data.storage.prunedCount > 0) {
+      showToast(
+        `Đã lưu bài! R2 chạm 2 GB nên đã tự xóa ${data.storage.prunedCount} ảnh cũ nhất.`
+      );
+    } else {
+      showToast(editId ? 'Đã cập nhật bài viết.' : 'Đã đăng bài viết mới.');
+    }
+
+    window.location.hash = `#post-${data.post.id}`;
+    await loadPostDetail(data.post.id);
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.classList.remove('hidden');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = oldText;
+  }
+}
+
+async function handleDeleteCurrentPost() {
+  if (!state.currentPost) return;
+  if (!confirm(`Xóa bài viết "${state.currentPost.title}" và toàn bộ ảnh đính kèm?`)) return;
+
+  try {
+    await apiFetch(`/api/posts/${state.currentPost.id}`, { method: 'DELETE' });
+    showToast('Đã xóa bài viết.');
+    window.location.hash = '#home';
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+/* ==================== ADMIN PANEL ==================== */
+
+async function loadAdminDashboard() {
+  try {
+    const [storage, usersData] = await Promise.all([
+      apiFetch('/api/admin/storage'),
+      apiFetch('/api/admin/users'),
+    ]);
+
+    $('stat-r2-used').textContent = `${formatBytes(storage.used_bytes)} / ${formatBytes(storage.max_bytes)}`;
+    $('stat-img-count').textContent = String(storage.image_count);
+    $('stat-post-count').textContent = String(storage.post_count);
+    $('stat-user-count').textContent = String(storage.user_count);
+    $('storage-bar').style.width = `${storage.usage_percent}%`;
+
+    renderUsersTable(usersData.users || []);
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+function renderUsersTable(users) {
+  const tbody = $('users-tbody');
+  tbody.innerHTML = users
+    .map((u) => {
+      const isSelf = u.id === state.user.id;
+      return `
+        <tr>
+          <td><strong>${escapeHtml(u.username)}</strong></td>
+          <td>${escapeHtml(u.display_name || '')}</td>
+          <td><span class="role-badge ${u.role === 'admin' ? 'admin' : ''}">${u.role === 'admin' ? 'Admin' : 'Thường'}</span></td>
+          <td>${u.role === 'admin' || u.can_post === 1 ? 'Được đăng' : 'Chỉ xem'}</td>
+          <td>${u.post_count || 0}</td>
+          <td>${u.is_active === 1 ? '<span class="status-ok">Hoạt động</span>' : '<span class="status-locked">Đã khóa</span>'}</td>
+          <td>
+            <div class="action-group">
+              <button class="btn btn-ghost btn-sm" data-act="reset" data-id="${u.id}" data-name="${escapeHtml(u.username)}">Đổi MK</button>
+              ${
+                !isSelf && u.role !== 'admin'
+                  ? `<button class="btn btn-ghost btn-sm" data-act="toggle-post" data-id="${u.id}" data-val="${u.can_post === 1 ? 0 : 1}">${u.can_post === 1 ? 'Tắt đăng' : 'Bật đăng'}</button>`
+                  : ''
+              }
+              ${
+                !isSelf
+                  ? `<button class="btn btn-ghost btn-sm" data-act="toggle-lock" data-id="${u.id}" data-val="${u.is_active === 1 ? 0 : 1}">${u.is_active === 1 ? 'Khóa' : 'Mở'}</button>
+                     <button class="btn btn-danger-outline btn-sm" data-act="delete" data-id="${u.id}" data-name="${escapeHtml(u.username)}">Xóa</button>`
+                  : '<span class="muted">(Bạn)</span>'
+              }
+            </div>
+          </td>
+        </tr>
+      `;
+    })
+    .join('');
+
+  tbody.querySelectorAll('button[data-act]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const act = btn.dataset.act;
+      const id = Number(btn.dataset.id);
+      try {
+        if (act === 'reset') {
+          const pw = prompt(`Nhập mật khẩu mới cho "${btn.dataset.name}" (tối thiểu 6 ký tự):`);
+          if (!pw) return;
+          await apiFetch(`/api/admin/users/${id}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ password: pw }),
+          });
+          showToast(`Đã đổi mật khẩu cho ${btn.dataset.name}.`);
+        } else if (act === 'toggle-post') {
+          await apiFetch(`/api/admin/users/${id}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ can_post: Number(btn.dataset.val) }),
+          });
+          showToast('Đã cập nhật quyền đăng bài.');
+          await loadAdminDashboard();
+        } else if (act === 'toggle-lock') {
+          await apiFetch(`/api/admin/users/${id}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ is_active: Number(btn.dataset.val) }),
+          });
+          showToast('Đã cập nhật trạng thái tài khoản.');
+          await loadAdminDashboard();
+        } else if (act === 'delete') {
+          if (!confirm(`Xóa tài khoản "${btn.dataset.name}" và toàn bộ bài viết của người này?`)) return;
+          await apiFetch(`/api/admin/users/${id}`, { method: 'DELETE' });
+          showToast(`Đã xóa tài khoản ${btn.dataset.name}.`);
+          await loadAdminDashboard();
+        }
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  });
+}
+
+/* ==================== LIGHTBOX ==================== */
+
+function openLightbox(images, index = 0) {
+  state.lightboxImages = images;
+  state.lightboxIndex = index;
+  renderLightbox();
+  $('lightbox').classList.remove('hidden');
+}
+
+function renderLightbox() {
+  const img = state.lightboxImages[state.lightboxIndex];
+  if (!img) return;
+  $('lightbox-img').src = img.url;
+  $('lightbox-counter').textContent = `${state.lightboxIndex + 1} / ${state.lightboxImages.length}`;
+  $('lightbox-download').href = img.url;
+  $('lightbox-download').setAttribute('download', img.filename || 'image.webp');
+
+  const multi = state.lightboxImages.length > 1;
+  $('lightbox-prev').classList.toggle('hidden', !multi);
+  $('lightbox-next').classList.toggle('hidden', !multi);
+}
+
+/* ==================== EXPORT CSV ==================== */
+
+function exportCurrentPostsCsv() {
+  if (!state.posts.length) {
+    showToast('Không có bài viết nào để xuất.');
+    return;
+  }
+  const csvCell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const rows = [['ID', 'Danh mục', 'Tiêu đề', 'Nội dung', 'Tác giả', 'Số ảnh', 'Ngày đăng']];
+  for (const p of state.posts) {
+    rows.push([
+      p.id,
+      p.category || 'Chung',
+      p.title,
+      p.content,
+      p.author_name || p.author_username || '',
+      (p.images || []).length,
+      formatDate(p.created_at),
+    ]);
+  }
+  const csv = '\uFEFF' + rows.map((r) => r.map(csvCell).join(',')).join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `bai-viet-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+/* ==================== EVENT LISTENERS ==================== */
+
+$('login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const errEl = $('login-error');
+  const btn = $('login-submit-btn');
+  errEl.classList.add('hidden');
+  btn.disabled = true;
+
+  try {
+    const data = await apiFetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: $('login-username').value.trim(),
+        password: $('login-password').value,
+      }),
+    });
+    state.user = data.user;
+    $('login-password').value = '';
+    enterApp();
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.classList.remove('hidden');
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('btn-logout').addEventListener('click', async () => {
+  await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+  state.user = null;
+  window.location.hash = '#home';
+  $('app-shell').classList.add('hidden');
+  $('login-screen').classList.remove('hidden');
+});
+
+$('btn-new-post').addEventListener('click', () => openPostModal(null));
+$('btn-admin-view').addEventListener('click', () => (window.location.hash = '#admin'));
+$('btn-admin-back').addEventListener('click', () => (window.location.hash = '#home'));
+$('btn-back-list').addEventListener('click', () => (window.location.hash = '#home'));
+$('brand-home').addEventListener('click', (e) => {
+  e.preventDefault();
+  window.location.hash = '#home';
+});
+
+$('btn-edit-post').addEventListener('click', () => openPostModal(state.currentPost));
+$('btn-delete-post').addEventListener('click', handleDeleteCurrentPost);
+$('post-form').addEventListener('submit', handlePostSubmit);
+
+$('post-images-input').addEventListener('change', (e) => {
+  const files = Array.from(e.target.files || []);
+  state.selectedFiles.push(...files);
+  renderNewFilesPreview();
+  e.target.value = '';
+});
+
+$('btn-search').addEventListener('click', () => {
+  state.query = $('search-input').value.trim();
+  loadPosts(1);
+});
+$('search-input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    state.query = $('search-input').value.trim();
+    loadPosts(1);
+  }
+});
+$('category-filter').addEventListener('change', (e) => {
+  state.category = e.target.value;
+  loadPosts(1);
+});
+$('btn-export-csv').addEventListener('click', exportCurrentPostsCsv);
+
+$('create-user-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await apiFetch('/api/admin/users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: $('new-username').value.trim(),
+        display_name: $('new-display-name').value.trim(),
+        password: $('new-password').value,
+        role: $('new-role').value,
+        can_post: Number($('new-can-post').value),
+      }),
+    });
+    e.target.reset();
+    showToast('Đã tạo tài khoản mới thành công.');
+    await loadAdminDashboard();
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+$('btn-prune-r2').addEventListener('click', async () => {
+  try {
+    const res = await apiFetch('/api/admin/storage', { method: 'POST' });
+    if (res.prunedCount > 0) {
+      showToast(`Đã dọn ${res.prunedCount} ảnh cũ (${formatBytes(res.freedBytes)}).`);
+    } else {
+      showToast('Dung lượng R2 đang dưới ngưỡng 2 GB, chưa cần dọn.');
+    }
+    await loadAdminDashboard();
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+$('btn-change-pass').addEventListener('click', () => {
+  $('password-form').reset();
+  $('pass-form-error').classList.add('hidden');
+  $('password-modal').classList.remove('hidden');
+});
+
+$('password-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const errEl = $('pass-form-error');
+  errEl.classList.add('hidden');
+  try {
+    await apiFetch('/api/auth/password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        current_password: $('cur-password').value,
+        new_password: $('next-password').value,
+      }),
+    });
+    $('password-modal').classList.add('hidden');
+    showToast('Đổi mật khẩu thành công.');
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.classList.remove('hidden');
+  }
+});
+
+document.querySelectorAll('[data-close]').forEach((el) => {
+  el.addEventListener('click', () => $(el.dataset.close).classList.add('hidden'));
+});
+
+$('lightbox-close').addEventListener('click', () => $('lightbox').classList.add('hidden'));
+$('lightbox-prev').addEventListener('click', () => {
+  state.lightboxIndex = (state.lightboxIndex - 1 + state.lightboxImages.length) % state.lightboxImages.length;
+  renderLightbox();
+});
+$('lightbox-next').addEventListener('click', () => {
+  state.lightboxIndex = (state.lightboxIndex + 1) % state.lightboxImages.length;
+  renderLightbox();
+});
+document.addEventListener('keydown', (e) => {
+  if ($('lightbox').classList.contains('hidden')) return;
+  if (e.key === 'Escape') $('lightbox').classList.add('hidden');
+  if (e.key === 'ArrowLeft') $('lightbox-prev').click();
+  if (e.key === 'ArrowRight') $('lightbox-next').click();
+});
+
+window.addEventListener('hashchange', handleRoute);
+
+// Khởi chạy
+checkSession();
