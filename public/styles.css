@@ -727,7 +727,7 @@ html[data-theme='dark-neon'] .btn-primary {
   z-index: 28;
   width: 100%;
   margin: 0;
-  padding: 6px 10px calc(6px + env(safe-area-inset-bottom));
+  padding: 5px 8px 8px;
   background: var(--surface);
   border: 1.5px solid var(--border);
   border-bottom: none;
@@ -756,6 +756,9 @@ html[data-theme='dark-neon'] .btn-primary {
   display: flex;
   align-items: center;
   justify-content: center;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .dock-preview-pane img {
@@ -763,6 +766,9 @@ html[data-theme='dark-neon'] .btn-primary {
   height: 100%;
   object-fit: contain;
   display: block;
+  transform-origin: center center;
+  will-change: transform;
+  pointer-events: none;
 }
 
 .dock-preview-actions {

@@ -696,6 +696,114 @@ function closeDockPreview() {
   });
 }
 
+
+const dockZoom = {
+  scale: 1,
+  tx: 0,
+  ty: 0,
+  startDist: 0,
+  startScale: 1,
+  panStartX: 0,
+  panStartY: 0,
+  startTx: 0,
+  startTy: 0,
+  lastTap: 0,
+};
+
+function applyDockZoomTransform() {
+  const imgEl = document.getElementById('dock-preview-img');
+  if (!imgEl) return;
+  if (dockZoom.scale <= 1.01) {
+    dockZoom.scale = 1;
+    dockZoom.tx = 0;
+    dockZoom.ty = 0;
+  } else {
+    const pane = document.getElementById('dock-preview-pane');
+    if (pane) {
+      const maxX = ((dockZoom.scale - 1) * pane.clientWidth) / 2;
+      const maxY = ((dockZoom.scale - 1) * pane.clientHeight) / 2;
+      dockZoom.tx = Math.max(-maxX, Math.min(maxX, dockZoom.tx));
+      dockZoom.ty = Math.max(-maxY, Math.min(maxY, dockZoom.ty));
+    }
+  }
+  imgEl.style.transform = `translate3d(${dockZoom.tx}px, ${dockZoom.ty}px, 0) scale(${dockZoom.scale})`;
+}
+
+function resetDockZoom() {
+  dockZoom.scale = 1;
+  dockZoom.tx = 0;
+  dockZoom.ty = 0;
+  applyDockZoomTransform();
+}
+
+function attachDockPinchZoom(pane) {
+  const getDist = (t1, t2) => Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+
+  pane.addEventListener(
+    'touchstart',
+    (e) => {
+      if (e.target.closest('button')) return;
+      if (e.touches.length === 2) {
+        e.preventDefault();
+        dockZoom.startDist = getDist(e.touches[0], e.touches[1]);
+        dockZoom.startScale = dockZoom.scale;
+      } else if (e.touches.length === 1) {
+        const now = Date.now();
+        if (now - dockZoom.lastTap < 280) {
+          e.preventDefault();
+          if (dockZoom.scale > 1.1) {
+            resetDockZoom();
+          } else {
+            dockZoom.scale = 2.5;
+            dockZoom.tx = 0;
+            dockZoom.ty = 0;
+            applyDockZoomTransform();
+          }
+          dockZoom.lastTap = 0;
+          return;
+        }
+        dockZoom.lastTap = now;
+        dockZoom.panStartX = e.touches[0].clientX;
+        dockZoom.panStartY = e.touches[0].clientY;
+        dockZoom.startTx = dockZoom.tx;
+        dockZoom.startTy = dockZoom.ty;
+      }
+    },
+    { passive: false }
+  );
+
+  pane.addEventListener(
+    'touchmove',
+    (e) => {
+      if (e.target.closest('button')) return;
+      if (e.touches.length === 2 && dockZoom.startDist > 0) {
+        e.preventDefault();
+        const dist = getDist(e.touches[0], e.touches[1]);
+        dockZoom.scale = Math.max(1, Math.min(5, dockZoom.startScale * (dist / dockZoom.startDist)));
+        applyDockZoomTransform();
+      } else if (e.touches.length === 1 && dockZoom.scale > 1.01) {
+        e.preventDefault();
+        dockZoom.tx = dockZoom.startTx + (e.touches[0].clientX - dockZoom.panStartX);
+        dockZoom.ty = dockZoom.startTy + (e.touches[0].clientY - dockZoom.panStartY);
+        applyDockZoomTransform();
+      }
+    },
+    { passive: false }
+  );
+
+  pane.addEventListener('touchend', (e) => {
+    if (e.touches.length < 2) {
+      dockZoom.startDist = 0;
+    }
+    if (e.touches.length === 1) {
+      dockZoom.panStartX = e.touches[0].clientX;
+      dockZoom.panStartY = e.touches[0].clientY;
+      dockZoom.startTx = dockZoom.tx;
+      dockZoom.startTy = dockZoom.ty;
+    }
+  });
+}
+
 function openDockPreview(images, index) {
   state.dockPreviewImages = images;
   state.dockPreviewIndex = index;
@@ -718,6 +826,7 @@ function openDockPreview(images, index) {
       </div>
     `;
     wrap.insertBefore(pane, wrap.firstChild);
+    attachDockPinchZoom(pane);
 
     document.getElementById('dock-close-btn').addEventListener('click', closeDockPreview);
     document.getElementById('dock-fullscreen-btn').addEventListener('click', () => {
@@ -738,6 +847,7 @@ function openDockPreview(images, index) {
   const img = images[index];
   if (!img) return;
   document.getElementById('dock-preview-img').src = img.url;
+  resetDockZoom();
   const multi = images.length > 1;
   document.getElementById('dock-prev').classList.toggle('hidden', !multi);
   document.getElementById('dock-next').classList.toggle('hidden', !multi);
@@ -1106,7 +1216,10 @@ document.querySelectorAll('[data-close]').forEach((el) => {
   el.addEventListener('click', () => $(el.dataset.close).classList.add('hidden'));
 });
 
-$('lightbox-close').addEventListener('click', () => $('lightbox').classList.add('hidden'));
+$('lightbox-close').addEventListener('click', () => {
+  $('lightbox').classList.add('hidden');
+  closeDockPreview();
+});
 $('lightbox-download').addEventListener('click', saveCurrentLightboxImage);
 $('lightbox-prev').addEventListener('click', () => {
   state.lightboxIndex = (state.lightboxIndex - 1 + state.lightboxImages.length) % state.lightboxImages.length;
@@ -1120,6 +1233,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     closeDrawer();
     $('lightbox').classList.add('hidden');
+    closeDockPreview();
   }
   if ($('lightbox').classList.contains('hidden')) return;
   if (e.key === 'ArrowLeft') $('lightbox-prev').click();
