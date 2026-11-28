@@ -1459,7 +1459,10 @@ function renderMyClaimedCoupons(items) {
           <div class="muted" style="font-size:0.8rem">${escapeHtml(c.model)} • Ngày ${escapeHtml(c.coupon_date)}</div>
           <div class="muted" style="font-size:0.75rem">Nhận lúc: ${escapeHtml(formatDate(c.claimed_at))}</div>
         </div>
-        <button type="button" class="btn btn-ghost btn-sm" data-copy-code="${escapeHtml(c.code)}">Copy</button>
+        <div class="action-group">
+          <button type="button" class="btn btn-ghost btn-sm" data-copy-code="${escapeHtml(c.code)}">Copy</button>
+          <button type="button" class="btn btn-danger-outline btn-sm" data-return-id="${c.id}" data-return-code="${escapeHtml(c.code)}">Trả mã</button>
+        </div>
       </div>
     `
     )
@@ -1467,6 +1470,26 @@ function renderMyClaimedCoupons(items) {
 
   list.querySelectorAll('button[data-copy-code]').forEach((btn) => {
     btn.addEventListener('click', () => copyTextToClipboard(btn.dataset.copyCode));
+  });
+
+  list.querySelectorAll('button[data-return-id]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const code = btn.dataset.returnCode;
+      if (!confirm(`Hoàn tác trả mã ${code} về lại kho chung?\n(Chỉ trả lại khi bạn CHƯA sử dụng mã này)`)) return;
+      btn.disabled = true;
+      try {
+        await apiFetch('/api/coupons/return', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: Number(btn.dataset.returnId) }),
+        });
+        showToast(`Đã hoàn tác mã ${code} về lại kho!`);
+        await loadClaimableCoupons();
+      } catch (err) {
+        showToast(err.message);
+        btn.disabled = false;
+      }
+    });
   });
 }
 
@@ -1516,11 +1539,38 @@ async function loadCouponHistory() {
               : '<span class="status-ok">Còn lại</span>'
           }</td>
           <td>${c.claimed_at ? escapeHtml(formatDate(c.claimed_at)) : '-'}</td>
-          <td><button type="button" class="btn btn-danger-outline btn-sm" data-del-coupon="${c.id}">Xóa</button></td>
+          <td>
+            <div class="action-group">
+              ${
+                c.status === 'claimed'
+                  ? `<button type="button" class="btn btn-ghost btn-sm" data-admin-return="${c.id}" data-admin-code="${escapeHtml(c.code)}">Hoàn tác</button>`
+                  : ''
+              }
+              <button type="button" class="btn btn-danger-outline btn-sm" data-del-coupon="${c.id}">Xóa</button>
+            </div>
+          </td>
         </tr>
       `
       )
       .join('');
+
+    tbody.querySelectorAll('button[data-admin-return]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const code = btn.dataset.adminCode;
+        if (!confirm(`Hoàn tác trả mã ${code} về trạng thái Còn lại?`)) return;
+        try {
+          await apiFetch('/api/coupons/return', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: Number(btn.dataset.adminReturn) }),
+          });
+          showToast(`Đã hoàn tác mã ${code} về kho.`);
+          await loadCouponHistory();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
 
     tbody.querySelectorAll('button[data-del-coupon]').forEach((btn) => {
       btn.addEventListener('click', async () => {
