@@ -625,6 +625,7 @@ function renderUsersTable(users) {
           <td>${u.is_active === 1 ? '<span class="status-ok">Hoạt động</span>' : '<span class="status-locked">Đã khóa</span>'}</td>
           <td>
             <div class="action-group">
+              <button class="btn btn-ghost btn-sm" data-act="rename" data-id="${u.id}" data-name="${escapeHtml(u.username)}" data-display="${escapeHtml(u.display_name || '')}">Đổi tên</button>
               <button class="btn btn-ghost btn-sm" data-act="reset" data-id="${u.id}" data-name="${escapeHtml(u.username)}">Đổi MK</button>
               ${
                 !isSelf && u.role !== 'admin'
@@ -649,7 +650,21 @@ function renderUsersTable(users) {
       const act = btn.dataset.act;
       const id = Number(btn.dataset.id);
       try {
-        if (act === 'reset') {
+        if (act === 'rename') {
+          const newName = prompt(`Nhập tên hiển thị mới cho "${btn.dataset.name}":`, btn.dataset.display || '');
+          if (newName === null || !newName.trim()) return;
+          await apiFetch(`/api/admin/users/${id}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ display_name: newName.trim() }),
+          });
+          if (id === state.user.id) {
+            state.user.display_name = newName.trim();
+            $('current-user-name').textContent = newName.trim();
+          }
+          showToast(`Đã đổi tên hiển thị cho ${btn.dataset.name}.`);
+          await loadAdminDashboard();
+        } else if (act === 'reset') {
           const pw = prompt(`Nhập mật khẩu mới cho "${btn.dataset.name}" (tối thiểu 6 ký tự):`);
           if (!pw) return;
           await apiFetch(`/api/admin/users/${id}`, {
@@ -1254,8 +1269,27 @@ const couponState = {
   adminTab: 'import',
   selectedCategory: 'Tivi / Loa',
   selectedDate: 'ALL',
+  searchText: '',
+  models: [],
   lastClaimedCode: '',
 };
+
+function normSearchStr(s) {
+  return String(s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd');
+}
+
+function getFilteredClaimableModels() {
+  const kw = normSearchStr(couponState.searchText.trim());
+  if (!kw) return couponState.models;
+  return couponState.models.filter((m) => {
+    const hay = normSearchStr(`${m.model} ${m.coupon_date} ${m.category}`);
+    return hay.includes(kw);
+  });
+}
 
 async function copyTextToClipboard(text) {
   try {
@@ -1335,7 +1369,8 @@ async function loadClaimableCoupons() {
       dateSelect.value = 'ALL';
     }
 
-    renderClaimableModels(data.models || []);
+    couponState.models = data.models || [];
+    renderClaimableModels(getFilteredClaimableModels());
     renderMyClaimedCoupons(data.my_claimed || []);
   } catch (err) {
     showToast(err.message);
@@ -1529,6 +1564,11 @@ $('coupon-date-select').addEventListener('change', (e) => {
   loadClaimableCoupons();
 });
 
+$('coupon-model-search').addEventListener('input', (e) => {
+  couponState.searchText = e.target.value || '';
+  renderClaimableModels(getFilteredClaimableModels());
+});
+
 $('btn-copy-claimed-code').addEventListener('click', () => {
   if (couponState.lastClaimedCode) copyTextToClipboard(couponState.lastClaimedCode);
 });
@@ -1576,11 +1616,19 @@ $('btn-submit-coupons').addEventListener('click', async () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ raw_text: raw, category: cat }),
     });
-    msgEl.textContent = `Đã nhập thành công ${res.inserted_count} mã mới (bỏ qua ${res.skipped_count} mã trùng).`;
-    msgEl.classList.add('alert-success');
+    if (res.skipped_count > 0 && res.inserted_count === 0) {
+      msgEl.textContent = `Không thêm mã nào vì cả ${res.skipped_count} mã đều bị trùng.`;
+      msgEl.classList.add('alert-error');
+    } else if (res.skipped_count > 0) {
+      msgEl.textContent = `Đã thêm ${res.inserted_count} mã mới — Bỏ qua ${res.skipped_count} mã bị trùng.`;
+      msgEl.classList.add('alert-success');
+    } else {
+      msgEl.textContent = `Đã thêm thành công ${res.inserted_count} mã mới (không có mã trùng).`;
+      msgEl.classList.add('alert-success');
+    }
     msgEl.classList.remove('hidden');
     $('coupon-import-text').value = '';
-    showToast(`Đã nhập ${res.inserted_count} mã Coupon!`);
+    showToast(`Thêm ${res.inserted_count} mã mới, trùng ${res.skipped_count} mã.`);
   } catch (err) {
     msgEl.textContent = err.message;
     msgEl.classList.add('alert-error');
