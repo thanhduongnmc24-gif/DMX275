@@ -100,6 +100,13 @@
           <span>Đăng bài mới</span>
         </button>
 
+        <button class="drawer-item" data-nav="coupons" id="nav-coupons">
+          <svg class="drawer-icon" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M22 10V6a2 2 0 0 0-2-2H4a2 2 0 0 0-1.99 2v4c1.1 0 1.99.9 1.99 2s-.89 2-2 2v4a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-4c-1.1 0-2-.9-2-2s.9-2 2-2zm-9 7.5h-2v-2h2v2zm0-4.5h-2v-2h2v2zm0-4.5h-2v-2h2v2z"/>
+          </svg>
+          <span>Lấy mã Coupon</span>
+        </button>
+
         <button class="drawer-item" data-nav="settings" id="nav-settings">
           <svg class="drawer-icon" viewBox="0 0 24 24" fill="currentColor">
             <path d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.49.49 0 0 0-.49-.42h-3.84a.49.49 0 0 0-.49.42l-.36 2.54c-.58.23-1.12.54-1.62.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.84a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.6.22l2.39-.96c.5.4 1.04.71 1.62.94l.36 2.54c.05.24.25.42.49.42h3.84c.24 0 .44-.18.49-.42l.36-2.54c.58-.23 1.12-.54 1.62-.94l2.39.96c.22.08.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/>
@@ -170,6 +177,131 @@
             <div id="detail-gallery" class="detail-gallery"></div>
           </div>
         </article>
+      </section>
+
+      <!-- View: Lấy mã Coupon & Quản lý Coupon -->
+      <section id="view-coupons" class="view-section hidden">
+        <!-- Thanh chuyển tab cho Admin -->
+        <div id="coupon-admin-tabs" class="coupon-tabs hidden">
+          <button type="button" class="coupon-tab active" data-ctab="import">Nhập mã (Dán)</button>
+          <button type="button" class="coupon-tab" data-ctab="history">Kho &amp; Lịch sử</button>
+          <button type="button" class="coupon-tab" data-ctab="claim">Lấy mã</button>
+        </div>
+
+        <!-- TAB 1 (Admin): Nhập mã từ Clipboard -->
+        <div id="coupon-panel-import" class="admin-card hidden">
+          <div class="admin-card-head">
+            <div>
+              <h3>Nhập mã Coupon từ Clipboard</h3>
+              <p class="muted">Dán nguyên danh sách có dòng dạng: <code>Ngày 27/11/2026 : Mã Coupon 1 - dùng cho Tivi...: DMX...</code></p>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-paste-coupons">Dán từ Clipboard</button>
+          </div>
+          <div class="field">
+            <label for="coupon-import-cat">Phân loại ngành hàng</label>
+            <select id="coupon-import-cat">
+              <option value="AUTO">Tự động nhận diện theo tên Model</option>
+              <option value="Tivi / Loa">Tivi / Loa</option>
+              <option value="Tủ lạnh">Tủ lạnh</option>
+              <option value="Máy giặt / Máy sấy">Máy giặt / Máy sấy</option>
+              <option value="Gia dụng">Gia dụng</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="coupon-import-text">Nội dung mã Coupon</label>
+            <textarea id="coupon-import-text" rows="8" placeholder="Dán toàn bộ tin nhắn chứa mã Coupon vào đây..."></textarea>
+          </div>
+          <div id="coupon-import-msg" class="alert hidden"></div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px">
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-import">Xóa ô nhập</button>
+            <button type="button" class="btn btn-primary" id="btn-submit-coupons">Nhập mã vào kho</button>
+          </div>
+        </div>
+
+        <!-- TAB 2 (Admin): Kho mã & Lịch sử nhân viên nhận -->
+        <div id="coupon-panel-history" class="admin-card hidden">
+          <div class="admin-card-head">
+            <div>
+              <h3>Kiểm soát kho &amp; lịch sử nhận mã</h3>
+              <p class="muted" id="coupon-history-stats">Tổng: 0 | Còn lại: 0 | Đã nhận: 0</p>
+            </div>
+            <button type="button" class="btn btn-danger-outline btn-sm" id="btn-clear-claimed-coupons">Xóa mã đã nhận</button>
+          </div>
+          <div class="coupon-filter-row">
+            <select id="ch-status">
+              <option value="ALL">Tất cả trạng thái</option>
+              <option value="claimed">Đã có người lấy</option>
+              <option value="available">Chưa dùng (Còn lại)</option>
+            </select>
+            <select id="ch-category">
+              <option value="ALL">Tất cả ngành hàng</option>
+              <option value="Tivi / Loa">Tivi / Loa</option>
+              <option value="Tủ lạnh">Tủ lạnh</option>
+              <option value="Máy giặt / Máy sấy">Máy giặt / Máy sấy</option>
+              <option value="Gia dụng">Gia dụng</option>
+            </select>
+            <select id="ch-date">
+              <option value="ALL">Tất cả ngày</option>
+            </select>
+            <input id="ch-search" type="search" placeholder="Tìm model, mã DMX, tên NV..." />
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Ngày</th>
+                  <th>Ngành</th>
+                  <th>Model</th>
+                  <th>Mã Coupon</th>
+                  <th>Trạng thái / Người nhận</th>
+                  <th>Giờ nhận</th>
+                  <th>Xóa</th>
+                </tr>
+              </thead>
+              <tbody id="coupon-history-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- TAB 3 (Nhân viên & Admin): Chọn ngành -> ngày -> model để lấy mã -->
+        <div id="coupon-panel-claim">
+          <div class="coupon-cat-grid" id="coupon-cat-tabs">
+            <button type="button" class="coupon-cat-btn active" data-cat="Tivi / Loa">
+              <span>Tivi / Loa</span>
+              <strong data-cat-count="Tivi / Loa">0</strong>
+            </button>
+            <button type="button" class="coupon-cat-btn" data-cat="Tủ lạnh">
+              <span>Tủ lạnh</span>
+              <strong data-cat-count="Tủ lạnh">0</strong>
+            </button>
+            <button type="button" class="coupon-cat-btn" data-cat="Máy giặt / Máy sấy">
+              <span>Máy giặt / Máy sấy</span>
+              <strong data-cat-count="Máy giặt / Máy sấy">0</strong>
+            </button>
+            <button type="button" class="coupon-cat-btn" data-cat="Gia dụng">
+              <span>Gia dụng</span>
+              <strong data-cat-count="Gia dụng">0</strong>
+            </button>
+          </div>
+
+          <div class="coupon-date-bar">
+            <label for="coupon-date-select">Ngày áp dụng:</label>
+            <select id="coupon-date-select">
+              <option value="ALL">Tất cả ngày</option>
+            </select>
+          </div>
+
+          <div id="coupon-models-list" class="coupon-models-list"></div>
+          <div id="coupon-models-empty" class="empty-state hidden">
+            Hiện chưa còn mã Coupon nào trong mục này.
+          </div>
+
+          <!-- Lịch sử mã cá nhân vừa nhận -->
+          <div id="my-coupons-card" class="admin-card hidden" style="margin-top:16px">
+            <h3>Mã Coupon bạn đã lấy gần đây</h3>
+            <div id="my-coupons-list" class="my-coupons-list"></div>
+          </div>
+        </div>
       </section>
 
       <!-- View: Quản trị Admin -->
@@ -424,6 +556,27 @@
       </div>
     </div>
     <button class="lightbox-nav lightbox-next" id="lightbox-next" aria-label="Ảnh sau">&#8250;</button>
+  </div>
+
+  <!-- Modal: Hiển thị mã Coupon vừa lấy -->
+  <div id="coupon-result-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close="coupon-result-modal"></div>
+    <div class="modal-dialog modal-sm">
+      <div class="modal-head">
+        <h3>Mã Coupon của bạn</h3>
+        <button class="icon-btn" data-close="coupon-result-modal" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body" style="text-align:center">
+        <div class="tag" id="cr-meta" style="margin-bottom:8px"></div>
+        <div id="cr-model" style="font-weight:700;margin-bottom:12px;color:var(--title-color)"></div>
+        <div class="coupon-code-box" id="cr-code">DMX...</div>
+        <p class="muted" style="margin:10px 0 0">Mã này đã được xóa khỏi kho chung và ghi nhận cho tài khoản của bạn.</p>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-ghost" data-close="coupon-result-modal">Đóng</button>
+        <button type="button" class="btn btn-primary" id="btn-copy-claimed-code">Sao chép mã</button>
+      </div>
+    </div>
   </div>
 
   <!-- Thông báo nổi -->

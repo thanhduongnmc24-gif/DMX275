@@ -232,7 +232,7 @@ function enterApp() {
 
 /* ==================== ROUTING (URL HASH) ==================== */
 function showView(viewId) {
-  for (const id of ['view-list', 'view-detail', 'view-admin']) {
+  for (const id of ['view-list', 'view-detail', 'view-admin', 'view-coupons']) {
     $(id).classList.toggle('hidden', id !== viewId);
   }
   if (viewId !== 'view-detail') {
@@ -250,6 +250,13 @@ async function handleRoute() {
     showView('view-admin');
     setActiveNav('admin');
     await loadAdminDashboard();
+    return;
+  }
+
+  if (hash === '#coupons') {
+    showView('view-coupons');
+    setActiveNav('coupons');
+    await openCouponsView();
     return;
   }
 
@@ -1241,6 +1248,367 @@ document.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('resize', () => updateMarqueeDisplay(state.marqueeText));
+
+/* ==================== MỤC LẤY MÃ COUPON & QUẢN LÝ COUPON ==================== */
+const couponState = {
+  adminTab: 'import',
+  selectedCategory: 'Tivi / Loa',
+  selectedDate: 'ALL',
+  lastClaimedCode: '',
+};
+
+async function copyTextToClipboard(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast('Đã sao chép mã: ' + text);
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+    showToast('Đã sao chép mã: ' + text);
+  }
+}
+
+async function openCouponsView() {
+  const isAdmin = state.user && state.user.role === 'admin';
+  $('coupon-admin-tabs').classList.toggle('hidden', !isAdmin);
+
+  if (isAdmin) {
+    switchCouponAdminTab(couponState.adminTab || 'import');
+  } else {
+    $('coupon-panel-import').classList.add('hidden');
+    $('coupon-panel-history').classList.add('hidden');
+    $('coupon-panel-claim').classList.remove('hidden');
+    await loadClaimableCoupons();
+  }
+}
+
+async function switchCouponAdminTab(tab) {
+  couponState.adminTab = tab;
+  document.querySelectorAll('#coupon-admin-tabs .coupon-tab').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.ctab === tab);
+  });
+  $('coupon-panel-import').classList.toggle('hidden', tab !== 'import');
+  $('coupon-panel-history').classList.toggle('hidden', tab !== 'history');
+  $('coupon-panel-claim').classList.toggle('hidden', tab !== 'claim');
+
+  if (tab === 'history') {
+    await loadCouponHistory();
+  } else if (tab === 'claim') {
+    await loadClaimableCoupons();
+  }
+}
+
+async function loadClaimableCoupons() {
+  const params = new URLSearchParams({
+    category: couponState.selectedCategory,
+    date: couponState.selectedDate,
+  });
+
+  try {
+    const data = await apiFetch(`/api/coupons?${params.toString()}`);
+
+    // Cập nhật số mã còn lại trên 4 nút ngành hàng
+    const counts = data.category_counts || {};
+    document.querySelectorAll('[data-cat-count]').forEach((el) => {
+      const cat = el.dataset.catCount;
+      el.textContent = String(counts[cat] || 0);
+    });
+
+    // Cập nhật danh sách ngày
+    const dateSelect = $('coupon-date-select');
+    const dates = data.dates || [];
+    dateSelect.innerHTML = '<option value="ALL">Tất cả ngày</option>';
+    for (const d of dates) {
+      const opt = document.createElement('option');
+      opt.value = d;
+      opt.textContent = 'Ngày ' + d;
+      dateSelect.appendChild(opt);
+    }
+    if (dates.includes(couponState.selectedDate)) {
+      dateSelect.value = couponState.selectedDate;
+    } else {
+      couponState.selectedDate = 'ALL';
+      dateSelect.value = 'ALL';
+    }
+
+    renderClaimableModels(data.models || []);
+    renderMyClaimedCoupons(data.my_claimed || []);
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+function renderClaimableModels(models) {
+  const list = $('coupon-models-list');
+  const empty = $('coupon-models-empty');
+
+  if (!models || models.length === 0) {
+    list.innerHTML = '';
+    empty.classList.remove('hidden');
+    return;
+  }
+
+  empty.classList.add('hidden');
+  list.innerHTML = models
+    .map(
+      (m, idx) => `
+      <div class="coupon-model-card">
+        <div class="coupon-model-info">
+          <div class="coupon-model-name">${escapeHtml(m.model)}</div>
+          <div class="coupon-model-meta">
+            <span class="tag">Ngày ${escapeHtml(m.coupon_date)}</span>
+            <span class="coupon-left-badge">Còn ${m.available_count} mã</span>
+          </div>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" data-claim-idx="${idx}">Lấy mã</button>
+      </div>
+    `
+    )
+    .join('');
+
+  list.querySelectorAll('button[data-claim-idx]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const item = models[Number(btn.dataset.claimIdx)];
+      if (!item) return;
+      if (!confirm(`Xác nhận lấy 1 mã Coupon cho:
+${item.model}
+(Ngày ${item.coupon_date})?`)) {
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = 'Đang lấy...';
+      try {
+        const res = await apiFetch('/api/coupons/claim', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            category: item.category,
+            coupon_date: item.coupon_date,
+            model: item.model,
+          }),
+        });
+        const c = res.coupon;
+        couponState.lastClaimedCode = c.code;
+        $('cr-meta').textContent = `${c.category} • Ngày ${c.coupon_date}`;
+        $('cr-model').textContent = c.model;
+        $('cr-code').textContent = c.code;
+        $('coupon-result-modal').classList.remove('hidden');
+        await loadClaimableCoupons();
+      } catch (err) {
+        showToast(err.message);
+        await loadClaimableCoupons();
+      }
+    });
+  });
+}
+
+function renderMyClaimedCoupons(items) {
+  const card = $('my-coupons-card');
+  const list = $('my-coupons-list');
+  if (!items || items.length === 0) {
+    card.classList.add('hidden');
+    list.innerHTML = '';
+    return;
+  }
+  card.classList.remove('hidden');
+  list.innerHTML = items
+    .map(
+      (c) => `
+      <div class="my-coupon-item">
+        <div style="min-width:0;flex:1">
+          <div class="my-coupon-code">${escapeHtml(c.code)}</div>
+          <div class="muted" style="font-size:0.8rem">${escapeHtml(c.model)} • Ngày ${escapeHtml(c.coupon_date)}</div>
+          <div class="muted" style="font-size:0.75rem">Nhận lúc: ${escapeHtml(formatDate(c.claimed_at))}</div>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" data-copy-code="${escapeHtml(c.code)}">Copy</button>
+      </div>
+    `
+    )
+    .join('');
+
+  list.querySelectorAll('button[data-copy-code]').forEach((btn) => {
+    btn.addEventListener('click', () => copyTextToClipboard(btn.dataset.copyCode));
+  });
+}
+
+async function loadCouponHistory() {
+  const params = new URLSearchParams({
+    status: $('ch-status').value,
+    category: $('ch-category').value,
+    date: $('ch-date').value,
+    q: $('ch-search').value.trim(),
+  });
+
+  try {
+    const data = await apiFetch(`/api/coupons/history?${params.toString()}`);
+    const st = data.stats || { total: 0, available: 0, claimed: 0 };
+    $('coupon-history-stats').textContent = `Tổng: ${st.total} | Còn lại: ${st.available} | Đã nhận: ${st.claimed}`;
+
+    const dateSelect = $('ch-date');
+    const curDate = dateSelect.value;
+    const dates = data.dates || [];
+    dateSelect.innerHTML = '<option value="ALL">Tất cả ngày</option>';
+    for (const d of dates) {
+      const opt = document.createElement('option');
+      opt.value = d;
+      opt.textContent = 'Ngày ' + d;
+      dateSelect.appendChild(opt);
+    }
+    dateSelect.value = dates.includes(curDate) ? curDate : 'ALL';
+
+    const tbody = $('coupon-history-tbody');
+    const items = data.items || [];
+    if (items.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="7" class="muted" style="text-align:center;padding:20px">Không có dữ liệu phù hợp.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = items
+      .map(
+        (c) => `
+        <tr>
+          <td>${escapeHtml(c.coupon_date)}</td>
+          <td><span class="tag">${escapeHtml(c.category)}</span></td>
+          <td>${escapeHtml(c.model)}</td>
+          <td><strong class="my-coupon-code">${escapeHtml(c.code)}</strong></td>
+          <td>${
+            c.status === 'claimed'
+              ? `<span class="status-locked">${escapeHtml(c.claimed_by_name || 'Đã nhận')}</span>`
+              : '<span class="status-ok">Còn lại</span>'
+          }</td>
+          <td>${c.claimed_at ? escapeHtml(formatDate(c.claimed_at)) : '-'}</td>
+          <td><button type="button" class="btn btn-danger-outline btn-sm" data-del-coupon="${c.id}">Xóa</button></td>
+        </tr>
+      `
+      )
+      .join('');
+
+    tbody.querySelectorAll('button[data-del-coupon]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (!confirm('Xóa mã Coupon này khỏi kho?')) return;
+        try {
+          await apiFetch(`/api/coupons?id=${btn.dataset.delCoupon}`, { method: 'DELETE' });
+          showToast('Đã xóa mã Coupon.');
+          await loadCouponHistory();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+$('nav-coupons').addEventListener('click', () => {
+  closeDrawer();
+  window.location.hash = '#coupons';
+});
+
+document.querySelectorAll('#coupon-admin-tabs .coupon-tab').forEach((btn) => {
+  btn.addEventListener('click', () => switchCouponAdminTab(btn.dataset.ctab));
+});
+
+document.querySelectorAll('#coupon-cat-tabs .coupon-cat-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    couponState.selectedCategory = btn.dataset.cat;
+    couponState.selectedDate = 'ALL';
+    document.querySelectorAll('#coupon-cat-tabs .coupon-cat-btn').forEach((b) => {
+      b.classList.toggle('active', b === btn);
+    });
+    loadClaimableCoupons();
+  });
+});
+
+$('coupon-date-select').addEventListener('change', (e) => {
+  couponState.selectedDate = e.target.value;
+  loadClaimableCoupons();
+});
+
+$('btn-copy-claimed-code').addEventListener('click', () => {
+  if (couponState.lastClaimedCode) copyTextToClipboard(couponState.lastClaimedCode);
+});
+
+$('btn-paste-coupons').addEventListener('click', async () => {
+  try {
+    const text = await navigator.clipboard.readText();
+    if (!text) {
+      showToast('Clipboard đang trống.');
+      return;
+    }
+    $('coupon-import-text').value = text;
+    showToast('Đã dán từ Clipboard!');
+  } catch {
+    showToast('Trình duyệt chặn đọc Clipboard tự động — anh hai nhấn giữ vào ô trống rồi bấm Dán nhé.');
+  }
+});
+
+$('btn-clear-import').addEventListener('click', () => {
+  $('coupon-import-text').value = '';
+  $('coupon-import-msg').classList.add('hidden');
+});
+
+$('btn-submit-coupons').addEventListener('click', async () => {
+  const raw = $('coupon-import-text').value.trim();
+  const cat = $('coupon-import-cat').value;
+  const msgEl = $('coupon-import-msg');
+  const btn = $('btn-submit-coupons');
+
+  msgEl.classList.add('hidden');
+  msgEl.classList.remove('alert-error', 'alert-success');
+
+  if (!raw) {
+    msgEl.textContent = 'Vui lòng dán nội dung mã Coupon vào ô trên.';
+    msgEl.classList.add('alert-error');
+    msgEl.classList.remove('hidden');
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = 'Đang nhập...';
+  try {
+    const res = await apiFetch('/api/coupons', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ raw_text: raw, category: cat }),
+    });
+    msgEl.textContent = `Đã nhập thành công ${res.inserted_count} mã mới (bỏ qua ${res.skipped_count} mã trùng).`;
+    msgEl.classList.add('alert-success');
+    msgEl.classList.remove('hidden');
+    $('coupon-import-text').value = '';
+    showToast(`Đã nhập ${res.inserted_count} mã Coupon!`);
+  } catch (err) {
+    msgEl.textContent = err.message;
+    msgEl.classList.add('alert-error');
+    msgEl.classList.remove('hidden');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Nhập mã vào kho';
+  }
+});
+
+['ch-status', 'ch-category', 'ch-date'].forEach((id) => {
+  $(id).addEventListener('change', loadCouponHistory);
+});
+$('ch-search').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') loadCouponHistory();
+});
+
+$('btn-clear-claimed-coupons').addEventListener('click', async () => {
+  if (!confirm('Xóa toàn bộ lịch sử các mã đã có người nhận? (Không thể hoàn tác)')) return;
+  try {
+    const res = await apiFetch('/api/coupons?clear_claimed=1', { method: 'DELETE' });
+    showToast(`Đã xóa ${res.deleted || 0} mã đã nhận.`);
+    await loadCouponHistory();
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
 window.addEventListener('hashchange', handleRoute);
 
 applyTheme(getSavedTheme());

@@ -1398,3 +1398,203 @@ html[data-theme='dark-neon'] .stat-box strong {
   border: 1px solid var(--border);
   margin-bottom: 6px;
 }
+
+/* ==================== MỤC LẤY MÃ COUPON ==================== */
+.coupon-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+  overflow-x: auto;
+}
+
+.coupon-tab {
+  flex: 1;
+  min-width: 100px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 700;
+  font-size: 0.88rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.coupon-tab.active {
+  background: var(--primary);
+  color: #fff;
+  border-color: var(--primary);
+}
+
+html[data-theme='dark-neon'] .coupon-tab.active {
+  background: linear-gradient(90deg, #7c3aed, #db2777);
+  border-color: var(--accent);
+}
+
+.coupon-cat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+@media (min-width: 640px) {
+  .coupon-cat-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.coupon-cat-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 11px 12px;
+  border-radius: 11px;
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 700;
+  font-size: 0.88rem;
+  cursor: pointer;
+  text-align: left;
+}
+
+.coupon-cat-btn strong {
+  background: var(--tag-bg);
+  color: var(--tag-color);
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+}
+
+.coupon-cat-btn.active {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--title-color);
+}
+
+html[data-theme='dark-neon'] .coupon-cat-btn.active {
+  border-color: var(--accent);
+}
+
+.coupon-date-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.coupon-date-bar label {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.coupon-models-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.coupon-model-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.05);
+}
+
+.coupon-model-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.coupon-model-name {
+  font-weight: 700;
+  font-size: 0.96rem;
+  color: var(--title-color);
+  word-break: break-word;
+  margin-bottom: 4px;
+}
+
+.coupon-model-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.coupon-left-badge {
+  color: var(--success);
+  font-weight: 700;
+}
+
+.coupon-code-box {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 1.25rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 14px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 2px dashed var(--primary);
+  color: var(--primary);
+  word-break: break-all;
+  user-select: all;
+  -webkit-user-select: all;
+}
+
+html[data-theme='dark-neon'] .coupon-code-box {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.coupon-filter-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.my-coupons-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.my-coupon-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.my-coupon-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 800;
+  color: var(--primary);
+  font-size: 0.92rem;
+}
+
+html[data-theme='dark-neon'] .my-coupon-code {
+  color: var(--accent);
+}
+
+.alert-success {
+  background: rgba(22, 163, 74, 0.14);
+  border: 1px solid rgba(22, 163, 74, 0.45);
+  color: var(--success);
+}
