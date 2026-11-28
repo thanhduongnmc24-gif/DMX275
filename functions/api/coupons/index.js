@@ -102,7 +102,7 @@ export async function onRequestPost(context) {
   const rawText = String(body?.raw_text || '');
   const forcedCategory = String(body?.category || 'AUTO').trim();
 
-  const parsed = parseCouponClipboardText(rawText, forcedCategory);
+  const { items: parsed, duplicateInText } = parseCouponClipboardText(rawText, forcedCategory);
   if (parsed.length === 0) {
     return jsonResponse(
       {
@@ -115,9 +115,9 @@ export async function onRequestPost(context) {
 
   const now = Date.now();
   let inserted = 0;
-  let skipped = 0;
+  let duplicateInDb = 0;
 
-  // Chèn theo batch để nhanh và an toàn với D1
+  // Chèn theo batch: mã nào đã tồn tại (trùng mã / trùng ngày + model) sẽ tự động bỏ qua, chỉ chèn mã mới
   const stmt = env.DB.prepare(
     `INSERT OR IGNORE INTO coupons (category, coupon_date, model, code, status, created_at)
      VALUES (?, ?, ?, ?, 'available', ?)`
@@ -130,16 +130,20 @@ export async function onRequestPost(context) {
     );
     for (const r of results) {
       if (r.meta && r.meta.changes > 0) inserted += 1;
-      else skipped += 1;
+      else duplicateInDb += 1;
     }
   }
+
+  const totalDuplicate = duplicateInText + duplicateInDb;
 
   return jsonResponse(
     {
       ok: true,
-      parsed_count: parsed.length,
+      parsed_count: parsed.length + duplicateInText,
       inserted_count: inserted,
-      skipped_count: skipped,
+      skipped_count: totalDuplicate,
+      duplicate_in_text: duplicateInText,
+      duplicate_in_db: duplicateInDb,
     },
     201
   );
