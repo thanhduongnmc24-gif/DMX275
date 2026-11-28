@@ -69,6 +69,7 @@ export function parseCouponClipboardText(rawText, forcedCategory = 'AUTO') {
   const lines = String(rawText || '').split(/\r?\n/);
   const items = [];
   const seenCodes = new Set();
+  let duplicateInText = 0;
 
   // Khớp dòng có dạng: Ngày DD/MM/YYYY : ... dùng cho <Model>: <Mã Coupon>
   const lineRegex =
@@ -85,7 +86,11 @@ export function parseCouponClipboardText(rawText, forcedCategory = 'AUTO') {
     const model = match[2].trim().replace(/\s+/g, ' ');
     const code = match[3].trim().toUpperCase();
 
-    if (!model || !code || seenCodes.has(code)) continue;
+    if (!model || !code) continue;
+    if (seenCodes.has(code)) {
+      duplicateInText += 1;
+      continue;
+    }
     seenCodes.add(code);
 
     const category =
@@ -101,5 +106,5 @@ export function parseCouponClipboardText(rawText, forcedCategory = 'AUTO') {
     });
   }
 
-  return items;
+  return { items, duplicateInText };
 }
