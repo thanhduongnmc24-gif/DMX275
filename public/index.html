@@ -225,7 +225,10 @@
               <h3>Kiểm soát kho &amp; lịch sử nhận mã</h3>
               <p class="muted" id="coupon-history-stats">Tổng: 0 | Còn lại: 0 | Đã nhận: 0</p>
             </div>
-            <button type="button" class="btn btn-danger-outline btn-sm" id="btn-clear-claimed-coupons">Xóa mã đã nhận</button>
+            <div class="admin-head-btns">
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-claimed-coupons">Xóa mã đã nhận</button>
+              <button type="button" class="btn btn-danger-outline btn-sm" id="btn-clear-all-coupons">Xóa tất cả</button>
+            </div>
           </div>
           <div class="coupon-filter-row">
             <select id="ch-status">
@@ -471,6 +474,16 @@
             <button type="button" class="btn btn-primary btn-sm" id="btn-save-marquee">Lưu</button>
           </div>
           <small class="muted">Áp dụng chung cho tất cả tài khoản đang xem web.</small>
+        </div>
+
+        <!-- Tùy chọn hiển thị mã Coupon quá hạn (chỉ Admin) -->
+        <div id="expired-coupon-setting-box" class="settings-block hidden">
+          <label class="settings-label">Mã Coupon đã quá hạn (ngày cũ)</label>
+          <div class="push-setting-row">
+            <span id="expired-coupon-status" class="muted">Đang ẩn ngày cũ</span>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-toggle-expired-coupons">Đang tắt</button>
+          </div>
+          <small class="muted">Khi tắt, nhân viên chỉ thấy mã từ ngày hôm nay trở đi (Admin vẫn xem đủ trong Kho &amp; Lịch sử).</small>
         </div>
 
         <div class="settings-block" id="push-setting-box">

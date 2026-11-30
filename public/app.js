@@ -11,6 +11,7 @@ const state = {
   lightboxImages: [],
   lightboxIndex: 0,
   marqueeText: 'Chào mừng đến với Cổng Thông Tin Nội Bộ DMX275',
+  showExpiredCoupons: false,
 };
 
 const THEME_KEY = 'dmx275_theme';
@@ -133,6 +134,10 @@ async function loadAppSettings() {
     if (typeof data.marquee_text === 'string') {
       updateMarqueeDisplay(data.marquee_text);
     }
+    if (typeof data.show_expired_coupons === 'boolean') {
+      state.showExpiredCoupons = data.show_expired_coupons;
+      syncExpiredCouponUI();
+    }
   } catch {
     // Giữ giá trị mặc định/cache nếu chưa kịp kết nối
   }
@@ -225,6 +230,7 @@ function enterApp() {
   $('nav-new-post').classList.toggle('hidden', !canPost);
   $('nav-admin').classList.toggle('hidden', state.user.role !== 'admin');
   $('marquee-setting-box').classList.toggle('hidden', state.user.role !== 'admin');
+  $('expired-coupon-setting-box').classList.toggle('hidden', state.user.role !== 'admin');
 
   loadAppSettings();
   handleRoute();
@@ -1073,6 +1079,7 @@ $('nav-settings').addEventListener('click', () => {
   $('marquee-input').value = state.marqueeText;
   $('settings-modal').classList.remove('hidden');
   refreshPushUI();
+  syncExpiredCouponUI();
 });
 $('nav-admin').addEventListener('click', () => {
   closeDrawer();
@@ -1694,6 +1701,59 @@ $('btn-submit-coupons').addEventListener('click', async () => {
 });
 $('ch-search').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') loadCouponHistory();
+});
+
+
+function syncExpiredCouponUI() {
+  const statusEl = $('expired-coupon-status');
+  const btn = $('btn-toggle-expired-coupons');
+  if (!statusEl || !btn) return;
+  if (state.showExpiredCoupons) {
+    statusEl.textContent = 'Đang hiện cả mã ngày cũ';
+    btn.textContent = 'Đang bật';
+    btn.classList.remove('btn-ghost');
+    btn.classList.add('btn-primary');
+  } else {
+    statusEl.textContent = 'Đang ẩn mã ngày cũ';
+    btn.textContent = 'Đang tắt';
+    btn.classList.remove('btn-primary');
+    btn.classList.add('btn-ghost');
+  }
+}
+
+$('btn-toggle-expired-coupons').addEventListener('click', async () => {
+  const btn = $('btn-toggle-expired-coupons');
+  const nextVal = !state.showExpiredCoupons;
+  btn.disabled = true;
+  try {
+    await apiFetch('/api/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ show_expired_coupons: nextVal }),
+    });
+    state.showExpiredCoupons = nextVal;
+    syncExpiredCouponUI();
+    showToast(nextVal ? 'Đã bật hiển thị mã Coupon ngày cũ.' : 'Đã ẩn mã Coupon đã quá hạn.');
+    if (window.location.hash === '#coupons') {
+      await loadClaimableCoupons();
+    }
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('btn-clear-all-coupons').addEventListener('click', async () => {
+  if (!confirm('CẢNH BÁO: Xóa TẤT CẢ mã Coupon trong kho (bao gồm cả mã chưa dùng và đã nhận)?')) return;
+  if (!confirm('Xác nhận lần cuối: Toàn bộ mã Coupon sẽ bị xóa vĩnh viễn và không thể khôi phục!')) return;
+  try {
+    const res = await apiFetch('/api/coupons?clear_all=1', { method: 'DELETE' });
+    showToast(`Đã xóa tất cả ${res.deleted || 0} mã Coupon.`);
+    await loadCouponHistory();
+  } catch (err) {
+    showToast(err.message);
+  }
 });
 
 $('btn-clear-claimed-coupons').addEventListener('click', async () => {
