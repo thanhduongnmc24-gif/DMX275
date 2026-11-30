@@ -1705,26 +1705,15 @@ $('ch-search').addEventListener('keydown', (e) => {
 
 
 function syncExpiredCouponUI() {
-  const statusEl = $('expired-coupon-status');
-  const btn = $('btn-toggle-expired-coupons');
-  if (!statusEl || !btn) return;
-  if (state.showExpiredCoupons) {
-    statusEl.textContent = 'Đang hiện cả mã ngày cũ';
-    btn.textContent = 'Đang bật';
-    btn.classList.remove('btn-ghost');
-    btn.classList.add('btn-primary');
-  } else {
-    statusEl.textContent = 'Đang ẩn mã ngày cũ';
-    btn.textContent = 'Đang tắt';
-    btn.classList.remove('btn-primary');
-    btn.classList.add('btn-ghost');
-  }
+  const toggle = $('toggle-expired-coupons');
+  if (!toggle) return;
+  toggle.checked = Boolean(state.showExpiredCoupons);
 }
 
-$('btn-toggle-expired-coupons').addEventListener('click', async () => {
-  const btn = $('btn-toggle-expired-coupons');
-  const nextVal = !state.showExpiredCoupons;
-  btn.disabled = true;
+$('toggle-expired-coupons').addEventListener('change', async (e) => {
+  const toggle = e.target;
+  const nextVal = Boolean(toggle.checked);
+  toggle.disabled = true;
   try {
     await apiFetch('/api/settings', {
       method: 'PUT',
@@ -1733,14 +1722,15 @@ $('btn-toggle-expired-coupons').addEventListener('click', async () => {
     });
     state.showExpiredCoupons = nextVal;
     syncExpiredCouponUI();
-    showToast(nextVal ? 'Đã bật hiển thị mã Coupon ngày cũ.' : 'Đã ẩn mã Coupon đã quá hạn.');
+    showToast(nextVal ? 'Đã bật: Hiện mã quá hạn.' : 'Đã tắt: Ẩn mã quá hạn.');
     if (window.location.hash === '#coupons') {
       await loadClaimableCoupons();
     }
   } catch (err) {
+    toggle.checked = !nextVal;
     showToast(err.message);
   } finally {
-    btn.disabled = false;
+    toggle.disabled = false;
   }
 });
 

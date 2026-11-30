@@ -1598,3 +1598,64 @@ html[data-theme='dark-neon'] .my-coupon-code {
   border: 1px solid rgba(22, 163, 74, 0.45);
   color: var(--success);
 }
+
+/* ==================== TOGGLE SWITCH (KIỂU IOS) ==================== */
+.toggle-row-title {
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--title-color);
+}
+
+.ios-switch {
+  position: relative;
+  display: inline-block;
+  width: 50px;
+  height: 28px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.ios-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+  position: absolute;
+}
+
+.ios-slider {
+  position: absolute;
+  inset: 0;
+  background: #cbd5e1;
+  border-radius: 999px;
+  transition: background 0.2s ease;
+}
+
+html[data-theme='dark-neon'] .ios-slider {
+  background: #334155;
+}
+
+.ios-slider::before {
+  content: '';
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  left: 3px;
+  top: 3px;
+  background: #ffffff;
+  border-radius: 50%;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.25);
+  transition: transform 0.2s ease;
+}
+
+.ios-switch input:checked + .ios-slider {
+  background: #22c55e;
+}
+
+.ios-switch input:checked + .ios-slider::before {
+  transform: translateX(22px);
+}
+
+.ios-switch input:disabled + .ios-slider {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

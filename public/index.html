@@ -478,12 +478,14 @@
 
         <!-- Tùy chọn hiển thị mã Coupon quá hạn (chỉ Admin) -->
         <div id="expired-coupon-setting-box" class="settings-block hidden">
-          <label class="settings-label">Mã Coupon đã quá hạn (ngày cũ)</label>
           <div class="push-setting-row">
-            <span id="expired-coupon-status" class="muted">Đang ẩn ngày cũ</span>
-            <button type="button" class="btn btn-ghost btn-sm" id="btn-toggle-expired-coupons">Đang tắt</button>
+            <span class="toggle-row-title">Hiện mã quá hạn</span>
+            <label class="ios-switch" aria-label="Hiện mã quá hạn">
+              <input type="checkbox" id="toggle-expired-coupons" />
+              <span class="ios-slider"></span>
+            </label>
           </div>
-          <small class="muted">Khi tắt, nhân viên chỉ thấy mã từ ngày hôm nay trở đi (Admin vẫn xem đủ trong Kho &amp; Lịch sử).</small>
+          <small class="muted">Bật sáng để nhân viên thấy cả mã ngày cũ; tắt đi chỉ hiện từ ngày hôm nay trở đi.</small>
         </div>
 
         <div class="settings-block" id="push-setting-box">
