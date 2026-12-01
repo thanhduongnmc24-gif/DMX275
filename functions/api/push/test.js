@@ -1,9 +1,9 @@
-import { jsonResponse, requireAuth } from '../../_lib/auth.js';
+import { jsonResponse, requireStaff } from '../../_lib/auth.js';
 import { ensurePushTable, sendPushToSubscription } from '../../_lib/webpush.js';
 
 export async function onRequestPost(context) {
   const { request, env } = context;
-  const auth = await requireAuth(request, env);
+  const auth = await requireStaff(request, env);
   if (auth.error) return auth.error;
 
   if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) {
@@ -27,26 +27,22 @@ export async function onRequestPost(context) {
     url: '/#home',
   };
 
-  const statuses = [];
+  let sentCount = 0;
   for (const sub of subs) {
     try {
       const status = await sendPushToSubscription(env, sub, payload);
-      statuses.push({ ok: status >= 200 && status < 300, status });
-    } catch (err) {
-      statuses.push({ ok: false, error: err.message });
+      if (status >= 200 && status < 300) sentCount += 1;
+    } catch {
+      // Không trả chi tiết phản hồi outbound ra client
     }
   }
 
-  const anyOk = statuses.some((s) => s.ok);
-  if (!anyOk) {
+  if (sentCount === 0) {
     return jsonResponse(
-      {
-        error: `Máy chủ Push trả về lỗi: ${JSON.stringify(statuses)}`,
-        statuses,
-      },
+      { error: 'Không gửi được thông báo thử. Hãy thử tắt rồi bật lại thông báo trên thiết bị.' },
       502
     );
   }
 
-  return jsonResponse({ ok: true, sent: statuses.filter((s) => s.ok).length, statuses });
+  return jsonResponse({ ok: true, sent: sentCount });
 }

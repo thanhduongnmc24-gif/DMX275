@@ -169,7 +169,33 @@ export async function ensurePushTable(env) {
   ).run();
 }
 
+export function isAllowedPushEndpoint(rawUrl) {
+  let u;
+  try {
+    u = new URL(String(rawUrl || '').trim());
+  } catch {
+    return false;
+  }
+  if (u.protocol !== 'https:') return false;
+  const host = u.hostname.toLowerCase();
+  if (
+    host === 'fcm.googleapis.com' ||
+    host === 'android.googleapis.com' ||
+    host === 'web.push.apple.com' ||
+    host.endsWith('.push.apple.com') ||
+    host === 'updates.push.services.mozilla.com' ||
+    host.endsWith('.push.services.mozilla.com') ||
+    host.endsWith('.notify.windows.com')
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export async function sendPushToSubscription(env, sub, payload) {
+  if (!isAllowedPushEndpoint(sub.endpoint)) {
+    throw new Error('Endpoint Push không nằm trong danh sách máy chủ hợp lệ.');
+  }
   const authHeader = await buildVapidAuthHeader(sub.endpoint, env);
   const encryptedBody = await encryptWebPushPayload(sub.p256dh, sub.auth, payload);
 
@@ -200,7 +226,10 @@ export async function notifyNewPost(env, post, authorId) {
     `SELECT ps.endpoint, ps.p256dh, ps.auth
      FROM push_subscriptions ps
      INNER JOIN users u ON u.id = ps.user_id
-     WHERE u.is_active = 1 AND ps.user_id != ?`
+     WHERE u.is_active = 1
+       AND u.role != 'guest'
+       AND COALESCE(u.account_type, '') != 'guest'
+       AND ps.user_id != ?`
   )
     .bind(authorId)
     .all();

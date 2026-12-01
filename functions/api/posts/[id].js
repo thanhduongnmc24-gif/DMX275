@@ -1,14 +1,16 @@
-import { jsonResponse, requireAuth } from '../../_lib/auth.js';
+import { jsonResponse, requireStaff } from '../../_lib/auth.js';
 import {
   deleteImagesByIds,
   deleteImagesByPostId,
   enforceR2Quota,
-  uploadImageToR2,
+  MAX_IMAGES_PER_POST,
+  uploadValidatedPostImage,
+  validateImageFile,
 } from '../../_lib/r2.js';
 
 export async function onRequestGet(context) {
   const { request, env, params } = context;
-  const auth = await requireAuth(request, env);
+  const auth = await requireStaff(request, env);
   if (auth.error) return auth.error;
 
   const postId = Number(params.id);
@@ -52,7 +54,7 @@ export async function onRequestGet(context) {
 
 export async function onRequestPut(context) {
   const { request, env, params } = context;
-  const auth = await requireAuth(request, env);
+  const auth = await requireStaff(request, env);
   if (auth.error) return auth.error;
 
   const postId = Number(params.id);
@@ -84,7 +86,23 @@ export async function onRequestPut(context) {
     return jsonResponse({ error: 'Tiêu đề và nội dung không được để trống.' }, 400);
   }
 
-  // Xóa các ảnh được yêu cầu gỡ bỏ
+  const imageFiles = formData
+    .getAll('images')
+    .filter((item) => item && typeof item === 'object' && typeof item.arrayBuffer === 'function' && item.size > 0);
+
+  if (imageFiles.length > MAX_IMAGES_PER_POST) {
+    return jsonResponse({ error: `Chỉ cho phép tải thêm tối đa ${MAX_IMAGES_PER_POST} ảnh mỗi lần.` }, 400);
+  }
+
+  const validatedImages = [];
+  try {
+    for (const file of imageFiles) {
+      validatedImages.push(await validateImageFile(file));
+    }
+  } catch (err) {
+    return jsonResponse({ error: err.message || 'File ảnh không hợp lệ.' }, 400);
+  }
+
   const removeRaw = String(formData.get('remove_image_ids') || '').trim();
   if (removeRaw) {
     const removeIds = removeRaw
@@ -94,13 +112,8 @@ export async function onRequestPut(context) {
     await deleteImagesByIds(env, postId, removeIds);
   }
 
-  // Tải thêm ảnh mới (nếu có)
-  const imageFiles = formData
-    .getAll('images')
-    .filter((item) => item && typeof item === 'object' && typeof item.arrayBuffer === 'function' && item.size > 0);
-
-  for (const file of imageFiles) {
-    await uploadImageToR2(env, postId, file);
+  for (const imgData of validatedImages) {
+    await uploadValidatedPostImage(env, postId, imgData);
   }
 
   const now = Date.now();
@@ -139,7 +152,7 @@ export async function onRequestPut(context) {
 
 export async function onRequestDelete(context) {
   const { request, env, params } = context;
-  const auth = await requireAuth(request, env);
+  const auth = await requireStaff(request, env);
   if (auth.error) return auth.error;
 
   const postId = Number(params.id);

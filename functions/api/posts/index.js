@@ -1,10 +1,15 @@
-import { jsonResponse, requireAuth } from '../../_lib/auth.js';
-import { enforceR2Quota, uploadImageToR2 } from '../../_lib/r2.js';
+import { jsonResponse, requireStaff, requireStaffCanPost } from '../../_lib/auth.js';
+import {
+  enforceR2Quota,
+  MAX_IMAGES_PER_POST,
+  uploadValidatedPostImage,
+  validateImageFile,
+} from '../../_lib/r2.js';
 import { notifyNewPost } from '../../_lib/webpush.js';
 
 export async function onRequestGet(context) {
   const { request, env } = context;
-  const auth = await requireAuth(request, env);
+  const auth = await requireStaff(request, env);
   if (auth.error) return auth.error;
 
   const url = new URL(request.url);
@@ -90,12 +95,8 @@ export async function onRequestGet(context) {
 
 export async function onRequestPost(context) {
   const { request, env } = context;
-  const auth = await requireAuth(request, env);
+  const auth = await requireStaffCanPost(request, env);
   if (auth.error) return auth.error;
-
-  if (auth.user.role !== 'admin' && auth.user.can_post !== 1) {
-    return jsonResponse({ error: 'Tài khoản của bạn chỉ có quyền xem bài viết.' }, 403);
-  }
 
   let formData;
   try {
@@ -119,6 +120,20 @@ export async function onRequestPost(context) {
     .getAll('images')
     .filter((item) => item && typeof item === 'object' && typeof item.arrayBuffer === 'function' && item.size > 0);
 
+  if (imageFiles.length > MAX_IMAGES_PER_POST) {
+    return jsonResponse({ error: `Mỗi bài viết chỉ cho phép tối đa ${MAX_IMAGES_PER_POST} ảnh.` }, 400);
+  }
+
+  // Kiểm tra magic bytes tất cả ảnh TRƯỚC khi chèn bài viết để không tạo bài rỗng khi ảnh lỗi/SVG
+  const validatedImages = [];
+  try {
+    for (const file of imageFiles) {
+      validatedImages.push(await validateImageFile(file));
+    }
+  } catch (err) {
+    return jsonResponse({ error: err.message || 'File ảnh không hợp lệ.' }, 400);
+  }
+
   const now = Date.now();
   const insertRes = await env.DB.prepare(
     `INSERT INTO posts (title, content, category, author_id, created_at, updated_at)
@@ -131,8 +146,8 @@ export async function onRequestPost(context) {
   const uploadedImages = [];
 
   try {
-    for (const file of imageFiles) {
-      const img = await uploadImageToR2(env, postId, file);
+    for (const imgData of validatedImages) {
+      const img = await uploadValidatedPostImage(env, postId, imgData);
       uploadedImages.push(img);
     }
   } catch (err) {
@@ -160,7 +175,6 @@ export async function onRequestPost(context) {
     images: uploadedImages,
   };
 
-  // Gửi thông báo đẩy chạy nền (không làm chậm phản hồi khi đăng bài)
   context.waitUntil(notifyNewPost(env, createdPost, auth.user.id).catch(() => {}));
 
   return jsonResponse(

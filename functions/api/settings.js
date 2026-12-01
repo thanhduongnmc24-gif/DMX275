@@ -17,6 +17,14 @@ export async function onRequestGet(context) {
   const auth = await requireAuth(request, env);
   if (auth.error) return auth.error;
 
+  // Tài khoản Khách (PG) không đọc cài đặt nội bộ (dòng chữ chạy thông báo nội bộ, cấu hình coupon)
+  if (auth.user.role === 'guest') {
+    return jsonResponse({
+      marquee_text: 'DMX275 • Cổng Đăng Ký Lịch & Check-in PG',
+      show_expired_coupons: false,
+    });
+  }
+
   await ensureSettingsTable(env);
   const { results } = await env.DB.prepare(
     "SELECT key, value FROM app_settings WHERE key IN ('marquee_text', 'show_expired_coupons')"

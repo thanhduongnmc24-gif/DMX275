@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>DMX275 - Cổng Bài Viết</title>
+  <title>DMX275 - Cổng Thông Tin & Lịch Làm Việc</title>
 
   <!-- Cấu hình PWA cho iOS & Android -->
   <link rel="manifest" href="/manifest.json" />
@@ -33,11 +33,11 @@
     <div class="login-card">
       <div class="login-brand-bar">
         <span class="login-brand-title">DMX275</span>
-        <span class="login-brand-sub">Cổng thông tin nội bộ</span>
+        <span class="login-brand-sub">Cổng thông tin nội bộ &amp; Lịch làm việc</span>
       </div>
       <div class="login-body">
         <h1>Đăng nhập</h1>
-        <p class="subtitle">Sử dụng tài khoản được Admin cấp để truy cập hệ thống.</p>
+        <p class="subtitle">Sử dụng tài khoản Admin, Nhân viên hoặc Khách (PG) được cấp để truy cập.</p>
         <form id="login-form">
           <div class="field">
             <label for="login-username">Tên đăng nhập</label>
@@ -81,7 +81,7 @@
         <div class="drawer-brand" id="drawer-user-title">DMX275</div>
         <div class="drawer-user-meta">
           <span id="current-user-name">User</span>
-          <span class="role-badge" id="current-user-role">Thành viên</span>
+          <span class="role-badge" id="current-user-role">Nhân viên</span>
         </div>
       </div>
 
@@ -107,11 +107,32 @@
           <span>Lấy mã Coupon</span>
         </button>
 
+        <button class="drawer-item" data-nav="staff-schedule" id="nav-staff-schedule">
+          <svg class="drawer-icon" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 16H5V10h14v10zm0-12H5V6h14v2zM7 12h5v5H7v-5z"/>
+          </svg>
+          <span>Lịch làm việc NV</span>
+        </button>
+
+        <button class="drawer-item" data-nav="pg-schedule" id="nav-pg-schedule">
+          <svg class="drawer-icon" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5s-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/>
+          </svg>
+          <span>Đăng ký &amp; Lịch PG</span>
+        </button>
+
+        <button class="drawer-item" data-nav="checkin" id="nav-checkin">
+          <svg class="drawer-icon" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/>
+          </svg>
+          <span>Check-in tờ rơi</span>
+        </button>
+
         <button class="drawer-item" data-nav="settings" id="nav-settings">
           <svg class="drawer-icon" viewBox="0 0 24 24" fill="currentColor">
             <path d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.49.49 0 0 0-.49-.42h-3.84a.49.49 0 0 0-.49.42l-.36 2.54c-.58.23-1.12.54-1.62.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.84a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.6.22l2.39-.96c.5.4 1.04.71 1.62.94l.36 2.54c.05.24.25.42.49.42h3.84c.24 0 .44-.18.49-.42l.36-2.54c.58-.23 1.12-.54 1.62-.94l2.39.96c.22.08.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/>
           </svg>
-          <span>Cài đặt</span>
+          <span id="nav-settings-label">Cài đặt</span>
         </button>
 
         <button class="drawer-item hidden" data-nav="admin" id="nav-admin">
@@ -181,14 +202,12 @@
 
       <!-- View: Lấy mã Coupon & Quản lý Coupon -->
       <section id="view-coupons" class="view-section hidden">
-        <!-- Thanh chuyển tab cho Admin -->
         <div id="coupon-admin-tabs" class="coupon-tabs hidden">
           <button type="button" class="coupon-tab active" data-ctab="import">Nhập mã (Dán)</button>
           <button type="button" class="coupon-tab" data-ctab="history">Kho &amp; Lịch sử</button>
           <button type="button" class="coupon-tab" data-ctab="claim">Lấy mã</button>
         </div>
 
-        <!-- TAB 1 (Admin): Nhập mã từ Clipboard -->
         <div id="coupon-panel-import" class="admin-card hidden">
           <div class="admin-card-head">
             <div>
@@ -218,7 +237,6 @@
           </div>
         </div>
 
-        <!-- TAB 2 (Admin): Kho mã & Lịch sử nhân viên nhận -->
         <div id="coupon-panel-history" class="admin-card hidden">
           <div class="admin-card-head">
             <div>
@@ -266,7 +284,6 @@
           </div>
         </div>
 
-        <!-- TAB 3 (Nhân viên & Admin): Chọn ngành -> ngày -> model để lấy mã -->
         <div id="coupon-panel-claim">
           <div class="coupon-cat-grid" id="coupon-cat-tabs">
             <button type="button" class="coupon-cat-btn active" data-cat="Tivi / Loa">
@@ -303,10 +320,335 @@
             Hiện chưa còn mã Coupon nào trong mục này.
           </div>
 
-          <!-- Lịch sử mã cá nhân vừa nhận -->
           <div id="my-coupons-card" class="admin-card hidden" style="margin-top:16px">
             <h3>Mã Coupon bạn đã lấy gần đây</h3>
             <div id="my-coupons-list" class="my-coupons-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- View: Lịch làm việc Nhân viên (Admin & Nhân viên; chỉ NV có quyền đăng bài / Admin được dán cập nhật) -->
+      <section id="view-staff-schedule" class="view-section hidden">
+        <div class="admin-card">
+          <div class="admin-card-head">
+            <div>
+              <h3>Lịch làm việc Nhân viên</h3>
+              <p class="muted" id="ss-meta-info">Đang tải lịch làm việc nhân viên...</p>
+            </div>
+            <div class="admin-head-btns">
+              <button type="button" class="btn btn-primary btn-sm hidden" id="btn-open-ss-paste">+ Dán / Cập nhật lịch</button>
+              <button type="button" class="btn btn-danger-outline btn-sm hidden" id="btn-delete-ss-week">Xóa tuần</button>
+            </div>
+          </div>
+
+          <!-- Khung dán lịch NV (chỉ hiện với Admin & Tài khoản thường có quyền đăng bài) -->
+          <div id="ss-paste-box" class="ops-subpanel hidden">
+            <div class="admin-card-head" style="margin-bottom:10px">
+              <div>
+                <strong>Dán bảng phân ca Nhân viên (mẫu Ca 1 – Ca 6)</strong>
+                <p class="muted" style="margin:2px 0 0;font-size:0.82rem">
+                  Copy trực tiếp từ Excel / hệ thống phân ca rồi dán vào ô bên dưới. Hỗ trợ cả trường hợp <strong>có</strong> hoặc <strong>không có dòng ngày tháng</strong> ở dòng đầu tiên.
+                </p>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-ss-clipboard">Dán Clipboard</button>
+            </div>
+
+            <div class="grid-form" style="margin-bottom:8px">
+              <div class="field" style="margin-bottom:0">
+                <label for="ss-fallback-week">Nếu bảng dán KHÔNG có ngày tháng ở dòng đầu:</label>
+                <select id="ss-fallback-week">
+                  <option value="current">Áp dụng cho Tuần hiện tại</option>
+                  <option value="next">Áp dụng cho Tuần tiếp theo</option>
+                  <option value="custom">Chọn ngày Thứ 2 khác...</option>
+                  <option value="nodate">Không gắn ngày (chỉ hiển thị T2 – CN)</option>
+                </select>
+              </div>
+              <div class="field hidden" id="ss-custom-date-wrap" style="margin-bottom:0">
+                <label for="ss-custom-monday">Chọn 1 ngày trong tuần áp dụng</label>
+                <input id="ss-custom-monday" type="date" />
+              </div>
+            </div>
+
+            <div class="field" style="margin-bottom:8px">
+              <textarea id="ss-paste-textarea" rows="7" placeholder="Dán nguyên bảng (Bộ phận / User / Họ tên / Tổng / Ca 1..Ca 6)..."></textarea>
+            </div>
+            <div id="ss-paste-preview" class="ops-pill neutral hidden"></div>
+            <div id="ss-paste-err" class="alert alert-error hidden"></div>
+            <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px">
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-ss-cancel-paste">Đóng</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-ss-save-paste">Lưu lịch nhân viên</button>
+            </div>
+          </div>
+
+          <!-- Bộ lọc xem lịch NV -->
+          <div class="ops-filter-grid">
+            <select id="ss-week-select" aria-label="Chọn tuần">
+              <option value="">-- Chưa có tuần nào --</option>
+            </select>
+            <select id="ss-dept-filter" aria-label="Lọc bộ phận">
+              <option value="ALL">Tất cả bộ phận</option>
+            </select>
+            <input id="ss-search" type="search" placeholder="Tìm tên, mã User, bộ phận..." />
+            <div class="ops-seg-mini" id="ss-mode-toggle">
+              <button type="button" class="ops-seg-btn active" data-mode="compact">Giờ gọn</button>
+              <button type="button" class="ops-seg-btn" data-mode="detail">Ca 1–6</button>
+            </div>
+          </div>
+
+          <div class="ops-chip-wrap" id="ss-day-chips">
+            <button type="button" class="ops-chip active" data-day="all">Cả tuần</button>
+            <button type="button" class="ops-chip" data-day="0">T2</button>
+            <button type="button" class="ops-chip" data-day="1">T3</button>
+            <button type="button" class="ops-chip" data-day="2">T4</button>
+            <button type="button" class="ops-chip" data-day="3">T5</button>
+            <button type="button" class="ops-chip" data-day="4">T6</button>
+            <button type="button" class="ops-chip" data-day="5">T7</button>
+            <button type="button" class="ops-chip" data-day="6">CN</button>
+          </div>
+
+          <div id="ss-headcount" class="ops-headcount hidden"></div>
+          <div id="ss-content" style="margin-top:10px">
+            <div class="empty-state">Chưa có lịch làm việc nhân viên nào được dán.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- View: Đăng ký ca & Lịch tổng PG (Admin, Nhân viên & Khách PG đều dùng được) -->
+      <section id="view-pg-schedule" class="view-section hidden">
+        <div class="coupon-tabs" id="pg-subtabs">
+          <button type="button" class="coupon-tab active" data-pgtab="register">🗓️ Đăng ký ca PG</button>
+          <button type="button" class="coupon-tab" data-pgtab="team">👥 Lịch tổng PG (<span id="pg-total-badge">0</span>)</button>
+          <button type="button" class="coupon-tab hidden" data-pgtab="manage" id="pg-tab-manage">⚙️ Danh sách PG</button>
+        </div>
+
+        <!-- Sub-tab 1: Đăng ký ca PG -->
+        <div id="pg-panel-register">
+          <div id="pg-reg-alert" class="alert hidden" style="margin-bottom:12px"></div>
+          <div class="admin-card">
+            <div class="admin-card-head">
+              <div>
+                <h3>Đăng ký ca làm việc PG</h3>
+                <p class="muted" id="pg-week-info">Chọn tuần và tên PG để đăng ký ca 7 ngày.</p>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-pg-reload">🔄 Tải lại</button>
+            </div>
+
+            <div class="ops-seg-group" id="pg-week-selector">
+              <button type="button" class="ops-seg-btn active" data-week="current">📍 Tuần hiện tại</button>
+              <button type="button" class="ops-seg-btn" data-week="next">⏭️ Tuần tiếp theo</button>
+            </div>
+
+            <div class="field" style="margin-top:12px">
+              <label for="pg-reg-select">Chọn tên PG:</label>
+              <select id="pg-reg-select">
+                <option value="">-- Đang tải danh sách PG... --</option>
+              </select>
+            </div>
+
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-pg-copy-other">📋 Copy từ tuần còn lại</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-pg-clear-week">🧹 Xóa trắng 7 ngày</button>
+            </div>
+
+            <div id="pg-reg-summary" class="ops-pill neutral">Chọn tên PG để tải lịch hiện có và chỉnh ca.</div>
+            <div id="pg-days-list" class="pg-days-list"></div>
+
+            <button type="button" class="btn btn-primary btn-full" id="btn-pg-save" style="margin-top:14px">
+              ✅ Lưu đăng ký ca làm việc
+            </button>
+          </div>
+        </div>
+
+        <!-- Sub-tab 2: Xem lịch tổng PG -->
+        <div id="pg-panel-team" class="hidden">
+          <div class="admin-card">
+            <div class="admin-card-head">
+              <div>
+                <h3>Lịch làm việc tổng PG</h3>
+                <p class="muted" id="pg-team-week-label">Đang tải lịch tổng PG...</p>
+              </div>
+            </div>
+
+            <div class="ops-seg-group" id="pg-team-week-bar">
+              <button type="button" class="ops-seg-btn active" data-tweek="current">📍 Tuần hiện tại</button>
+              <button type="button" class="ops-seg-btn" data-tweek="next">⏭️ Tuần tiếp theo</button>
+            </div>
+
+            <div class="field" style="margin:10px 0 8px">
+              <input id="pg-team-search" type="search" placeholder="🔍 Tìm nhanh theo tên PG hoặc ngành hàng..." />
+            </div>
+
+            <div class="ops-chip-wrap" id="pg-team-day-chips">
+              <button type="button" class="ops-chip active" data-day="all">Cả tuần</button>
+              <button type="button" class="ops-chip" data-day="0">T2</button>
+              <button type="button" class="ops-chip" data-day="1">T3</button>
+              <button type="button" class="ops-chip" data-day="2">T4</button>
+              <button type="button" class="ops-chip" data-day="3">T5</button>
+              <button type="button" class="ops-chip" data-day="4">T6</button>
+              <button type="button" class="ops-chip" data-day="5">T7</button>
+              <button type="button" class="ops-chip" data-day="6">CN</button>
+            </div>
+
+            <div id="pg-team-headcount" class="ops-headcount hidden"></div>
+            <div id="pg-team-content" style="margin-top:10px">
+              <div class="empty-state">Chưa có danh sách PG.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sub-tab 3: Quản lý danh sách PG (Chỉ Admin & Nhân viên có quyền đăng bài) -->
+        <div id="pg-panel-manage" class="hidden">
+          <div class="admin-card">
+            <div class="admin-card-head">
+              <div>
+                <h3>Quản lý danh sách PG</h3>
+                <p class="muted">Thêm/xóa nhân sự PG trực tiếp hoặc đồng bộ từ Google Sheet (nếu đã cài đặt APPS_SCRIPT_URL).</p>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm hidden" id="btn-pg-sync-sheet">🔄 Đồng bộ từ Google Sheet</button>
+            </div>
+
+            <form id="pg-add-single-form" class="grid-form" style="margin-bottom:14px">
+              <div class="field" style="margin-bottom:0">
+                <label for="pg-new-name">Họ tên PG *</label>
+                <input id="pg-new-name" type="text" required placeholder="vd: Nguyễn Thị A" />
+              </div>
+              <div class="field" style="margin-bottom:0">
+                <label for="pg-new-dept">Ngành hàng / Hãng</label>
+                <input id="pg-new-dept" type="text" placeholder="vd: LG, Samsung, Aqua..." />
+              </div>
+              <div class="field" style="margin-bottom:0">
+                <button type="submit" class="btn btn-primary btn-full">+ Thêm PG</button>
+              </div>
+            </form>
+
+            <div class="ops-subpanel" style="margin-bottom:14px">
+              <label for="pg-bulk-text" class="settings-label">Hoặc nhập nhanh nhiều PG (mỗi dòng: <code>Tên PG - Ngành hàng</code>)</label>
+              <textarea id="pg-bulk-text" rows="4" placeholder="Nguyễn Thị A - Samsung&#10;Trần Thị B - LG"></textarea>
+              <div style="display:flex;justify-content:flex-end;margin-top:8px">
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-pg-bulk-add">Nhập danh sách</button>
+              </div>
+            </div>
+
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Họ tên PG</th>
+                    <th>Ngành hàng</th>
+                    <th>Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody id="pg-manage-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- View: Check-in Phát Tờ Rơi (Admin, Nhân viên & Khách PG; Khách PG chỉ thấy nhóm PG) -->
+      <section id="view-checkin" class="view-section hidden">
+        <div class="coupon-tabs" id="ci-subtabs">
+          <button type="button" class="coupon-tab active" data-citab="form">📍 Check-in</button>
+          <button type="button" class="coupon-tab" data-citab="history">📋 Đã nộp (<span id="ci-history-count">0</span>)</button>
+        </div>
+
+        <div id="ci-panel-form">
+          <div id="ci-alert" class="alert hidden" style="margin-bottom:12px"></div>
+
+          <div class="admin-card">
+            <h3>1. Nhân sự đi phát tờ rơi</h3>
+            <div class="ops-seg-group" id="ci-group-selector" style="margin-bottom:10px">
+              <button type="button" class="ops-seg-btn active" data-group="PG">👩‍💼 PG (<span id="ci-count-pg">0</span>)</button>
+              <button type="button" class="ops-seg-btn" data-group="NV">🧑‍🔧 Nhân viên (<span id="ci-count-nv">0</span>)</button>
+            </div>
+            <div class="field" style="margin-bottom:8px">
+              <label for="ci-staff-select">Chọn họ tên:</label>
+              <select id="ci-staff-select">
+                <option value="">-- Đang tải danh sách... --</option>
+              </select>
+            </div>
+            <div class="field hidden" id="ci-staff-custom-wrap" style="margin-bottom:8px">
+              <input id="ci-staff-custom" type="text" placeholder="Nhập họ tên của bạn..." />
+            </div>
+            <div id="ci-staff-meta" class="muted" style="font-size:0.84rem"></div>
+            <div id="ci-schedule-box" class="ops-schedule-box hidden"></div>
+          </div>
+
+          <div class="admin-card">
+            <h3>2. Vị trí đang phát tờ rơi (bắt buộc)</h3>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-ci-gps">📍 Lấy vị trí GPS ngay</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-ci-paste-maps">📋 Dán link Map</button>
+            </div>
+            <div class="field" style="margin-bottom:8px">
+              <input id="ci-maps-input" type="url" placeholder="Hoặc dán link vị trí Google Maps (https://maps.app.goo.gl/...)" />
+            </div>
+            <div id="ci-gps-status" class="ops-pill neutral">Chưa lấy tọa độ. Bấm “📍 Lấy vị trí GPS ngay” khi tới điểm phát.</div>
+            <a id="ci-gps-link" class="ops-map-link hidden" href="#" target="_blank" rel="noopener noreferrer">🗺️ Kiểm tra vị trí vừa lấy trên Google Maps ↗</a>
+          </div>
+
+          <div class="admin-card">
+            <h3>3. Tuyến &amp; Địa điểm đã phát</h3>
+            <div class="ops-chip-wrap" id="ci-route-chips" style="margin-bottom:10px">
+              <button type="button" class="ops-chip active" data-route="Tuyến 1">Tuyến 1</button>
+              <button type="button" class="ops-chip" data-route="Tuyến 2">Tuyến 2</button>
+              <button type="button" class="ops-chip" data-route="Tuyến 3">Tuyến 3</button>
+              <button type="button" class="ops-chip" data-route="Tuyến 4">Tuyến 4</button>
+              <button type="button" class="ops-chip" data-route="Tuyến 5">Tuyến 5</button>
+              <button type="button" class="ops-chip" data-route="Tuyến 6">Tuyến 6</button>
+              <button type="button" class="ops-chip" data-route="Tuyến khác">Khác</button>
+            </div>
+            <div class="field" style="margin-bottom:8px">
+              <input id="ci-location-name" type="text" placeholder="Tên địa điểm (VD: Cổng chợ, Trường Tiểu học, Ngã tư...)" />
+            </div>
+            <div class="field" style="margin-bottom:0">
+              <input id="ci-note" type="text" placeholder="Ghi chú thêm (VD: Đã phát 150 tờ, đông khách)" />
+            </div>
+          </div>
+
+          <div class="admin-card">
+            <h3>4. Ảnh minh chứng tại địa điểm (tự đóng dấu giờ &amp; GPS)</h3>
+            <div class="ci-photo-box" id="ci-photo-box">
+              <img id="ci-photo-preview" class="ci-photo-preview hidden" alt="Ảnh minh chứng phát tờ rơi" />
+              <div id="ci-photo-placeholder" class="ci-photo-placeholder">
+                <div style="font-size:2rem;margin-bottom:6px">📷</div>
+                <div>Chưa có ảnh minh chứng.<br />Chụp 1 tấm ảnh rõ điểm phát tờ rơi.</div>
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+              <label class="btn btn-primary btn-sm ci-file-label">
+                📸 Chụp ảnh trực tiếp
+                <input id="ci-camera-input" type="file" accept="image/*" capture="environment" hidden />
+              </label>
+              <label class="btn btn-ghost btn-sm ci-file-label">
+                🖼️ Chọn từ máy
+                <input id="ci-gallery-input" type="file" accept="image/*" hidden />
+              </label>
+            </div>
+            <div id="ci-photo-meta" class="muted" style="font-size:0.82rem;margin-top:6px"></div>
+          </div>
+
+          <button type="button" class="btn btn-primary btn-full" id="btn-ci-submit" style="padding:13px;font-size:1rem">
+            ✅ Gửi Check-in Phát Tờ Rơi
+          </button>
+        </div>
+
+        <div id="ci-panel-history" class="hidden">
+          <div class="admin-card">
+            <div class="admin-card-head">
+              <div>
+                <h3>Lịch sử Check-in</h3>
+                <p class="muted">Lưu bảo mật trên hệ thống DMX275.</p>
+              </div>
+              <div class="ops-seg-mini" id="ci-history-filter">
+                <button type="button" class="ops-seg-btn active" data-filter="all">Tất cả</button>
+                <button type="button" class="ops-seg-btn" data-filter="mine">Của tôi</button>
+              </div>
+            </div>
+            <div id="ci-history-list" class="ci-history-list">
+              <div class="empty-state">Chưa có lượt check-in nào.</div>
+            </div>
           </div>
         </div>
       </section>
@@ -352,7 +694,7 @@
           <form id="create-user-form" class="grid-form">
             <div class="field">
               <label for="new-username">Tên đăng nhập *</label>
-              <input id="new-username" type="text" required placeholder="vd: nv_nam" />
+              <input id="new-username" type="text" required placeholder="vd: nv_nam hoặc pg_linh" />
             </div>
             <div class="field">
               <label for="new-display-name">Tên hiển thị</label>
@@ -363,17 +705,18 @@
               <input id="new-password" type="password" required minlength="6" placeholder="Tối thiểu 6 ký tự" />
             </div>
             <div class="field">
-              <label for="new-role">Vai trò</label>
+              <label for="new-role">Loại tài khoản</label>
               <select id="new-role">
-                <option value="user">Tài khoản thường</option>
+                <option value="user">Tài khoản thường (Nhân viên)</option>
+                <option value="guest">Tài khoản khách (PG)</option>
                 <option value="admin">Admin</option>
               </select>
             </div>
-            <div class="field">
-              <label for="new-can-post">Quyền đăng bài</label>
+            <div class="field" id="new-can-post-wrap">
+              <label for="new-can-post">Quyền đăng bài &amp; dán lịch NV</label>
               <select id="new-can-post">
-                <option value="1">Được đăng &amp; xem bài</option>
-                <option value="0">Chỉ được xem bài</option>
+                <option value="1">Được đăng bài &amp; dán lịch NV</option>
+                <option value="0">Chỉ được xem</option>
               </select>
             </div>
             <div class="field field-submit">
@@ -390,7 +733,7 @@
                 <tr>
                   <th>Tài khoản</th>
                   <th>Tên hiển thị</th>
-                  <th>Vai trò</th>
+                  <th>Loại TK</th>
                   <th>Quyền đăng</th>
                   <th>Bài viết</th>
                   <th>Trạng thái</th>
@@ -438,11 +781,11 @@
           </div>
 
           <div class="field">
-            <label for="post-images-input">Thêm hình ảnh (chọn 1 hoặc nhiều ảnh)</label>
+            <label for="post-images-input">Thêm hình ảnh (tối đa 12 ảnh/bài)</label>
             <div class="upload-dropzone" id="upload-dropzone">
-              <input id="post-images-input" type="file" accept="image/*" multiple />
+              <input id="post-images-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" multiple />
               <p>Bấm để chọn ảnh từ máy</p>
-              <small class="muted">Giữ nguyên kích thước ảnh gốc (tối đa 15 MB/ảnh)</small>
+              <small class="muted">Tự nén gọn WebP giữ sắc nét (tối đa 12 ảnh/bài, chặn SVG)</small>
             </div>
             <div id="new-images-preview" class="preview-grid"></div>
           </div>
@@ -457,23 +800,23 @@
     </div>
   </div>
 
-  <!-- Modal: Cài đặt (Giao diện + Dòng chữ chạy) -->
+  <!-- Modal: Cài đặt (Giao diện + Thông báo + Dòng chữ chạy) -->
   <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-backdrop" data-close="settings-modal"></div>
     <div class="modal-dialog modal-sm">
       <div class="modal-head">
-        <h3>Cài đặt</h3>
+        <h3 id="settings-modal-title">Cài đặt</h3>
         <button class="icon-btn" data-close="settings-modal" aria-label="Đóng">&times;</button>
       </div>
       <div class="modal-body">
-        <!-- Cài đặt dòng chữ chạy (hiện cho Admin để đồng bộ cả hệ thống) -->
+        <!-- Cài đặt dòng chữ chạy (chỉ Admin) -->
         <div id="marquee-setting-box" class="settings-block hidden">
           <label for="marquee-input" class="settings-label">Dòng chữ chạy đầu trang</label>
           <div class="marquee-input-row">
             <input id="marquee-input" type="text" maxlength="300" placeholder="Nhập nội dung chạy trên thanh đầu trang..." />
             <button type="button" class="btn btn-primary btn-sm" id="btn-save-marquee">Lưu</button>
           </div>
-          <small class="muted">Áp dụng chung cho tất cả tài khoản đang xem web.</small>
+          <small class="muted">Áp dụng chung cho tất cả tài khoản nhân viên.</small>
         </div>
 
         <!-- Tùy chọn hiển thị mã Coupon quá hạn (chỉ Admin) -->
@@ -488,6 +831,7 @@
           <small class="muted">Bật sáng để nhân viên thấy cả mã ngày cũ; tắt đi chỉ hiện từ ngày hôm nay trở đi.</small>
         </div>
 
+        <!-- Thông báo đẩy bài viết mới (chỉ Admin & Nhân viên, ẩn hoàn toàn với Khách PG) -->
         <div class="settings-block" id="push-setting-box">
           <label class="settings-label">Thông báo bài viết mới</label>
           <div class="push-setting-row">
@@ -500,6 +844,12 @@
           <small class="muted" id="push-hint-text">Trên iPhone, hãy mở app từ biểu tượng ngoài màn hình chính (PWA) để bật thông báo.</small>
         </div>
 
+        <!-- Đổi mật khẩu cá nhân (Admin & Nhân viên, ẩn với Khách PG) -->
+        <div class="settings-block hidden" id="staff-change-pass-box">
+          <button type="button" class="btn btn-ghost btn-full btn-sm" id="btn-settings-change-pass">🔑 Đổi mật khẩu tài khoản</button>
+        </div>
+
+        <!-- Cài đặt giao diện (hiện cho tất cả 3 loại tài khoản kể cả Khách PG) -->
         <div class="settings-block">
           <label class="settings-label">Chọn giao diện hiển thị</label>
           <div class="theme-picker">
@@ -540,7 +890,7 @@
     <div class="modal-backdrop" data-close="password-modal"></div>
     <div class="modal-dialog modal-sm">
       <div class="modal-head">
-        <h3>Đổi mật khẩu Admin</h3>
+        <h3>Đổi mật khẩu</h3>
         <button class="icon-btn" data-close="password-modal" aria-label="Đóng">&times;</button>
       </div>
       <form id="password-form">
@@ -602,5 +952,6 @@
   <div id="toast" class="toast hidden"></div>
 
   <script src="/app.js"></script>
+  <script src="/portal-ops.js"></script>
 </body>
 </html>

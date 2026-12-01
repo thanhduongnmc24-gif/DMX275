@@ -1,4 +1,4 @@
-import { jsonResponse, requireAdmin, requireAuth } from '../../_lib/auth.js';
+import { jsonResponse, requireAdmin, requireStaff } from '../../_lib/auth.js';
 import {
   COUPON_CATEGORIES,
   ensureCouponsTable,
@@ -37,7 +37,7 @@ async function getShowExpiredSetting(env) {
  */
 export async function onRequestGet(context) {
   const { request, env } = context;
-  const auth = await requireAuth(request, env);
+  const auth = await requireStaff(request, env);
   if (auth.error) return auth.error;
 
   await ensureCouponsTable(env);

@@ -1,9 +1,10 @@
-const CACHE_NAME = 'dmx275-pwa-v19';
+const CACHE_NAME = 'dmx275-pwa-v20';
 const APP_SHELL = [
   '/',
   '/index.html',
   '/styles.css',
   '/app.js',
+  '/portal-ops.js',
   '/manifest.json',
   '/icon-192.png',
   '/icon-512.png',

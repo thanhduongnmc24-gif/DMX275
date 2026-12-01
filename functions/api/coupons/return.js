@@ -1,4 +1,4 @@
-import { jsonResponse, requireAuth } from '../../_lib/auth.js';
+import { jsonResponse, requireStaff } from '../../_lib/auth.js';
 import { ensureCouponsTable } from '../../_lib/coupons.js';
 
 /**
@@ -9,7 +9,7 @@ import { ensureCouponsTable } from '../../_lib/coupons.js';
  */
 export async function onRequestPost(context) {
   const { request, env } = context;
-  const auth = await requireAuth(request, env);
+  const auth = await requireStaff(request, env);
   if (auth.error) return auth.error;
 
   await ensureCouponsTable(env);

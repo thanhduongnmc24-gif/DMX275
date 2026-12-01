@@ -14,12 +14,20 @@ export async function onRequestGet(context) {
     env.DB.prepare('SELECT COUNT(*) AS cnt FROM users').first(),
   ]);
 
+  let checkinImgCount = 0;
+  try {
+    const ciImg = await env.DB.prepare("SELECT COUNT(*) AS cnt FROM checkins WHERE r2_key != ''").first();
+    checkinImgCount = Number(ciImg?.cnt || 0);
+  } catch {
+    checkinImgCount = 0;
+  }
+
   return jsonResponse({
     used_bytes: usedBytes,
     max_bytes: maxBytes,
     target_bytes: targetBytes,
     usage_percent: maxBytes > 0 ? Math.min(100, Number(((usedBytes / maxBytes) * 100).toFixed(2))) : 0,
-    image_count: Number(imgRow?.cnt || 0),
+    image_count: Number(imgRow?.cnt || 0) + checkinImgCount,
     post_count: Number(postRow?.cnt || 0),
     user_count: Number(userRow?.cnt || 0),
   });

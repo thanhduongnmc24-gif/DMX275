@@ -218,19 +218,37 @@ function enterApp() {
   $('login-screen').classList.add('hidden');
   $('app-shell').classList.remove('hidden');
 
+  const isAdmin = state.user.role === 'admin';
+  const isGuest = state.user.role === 'guest';
+  const canPost = isAdmin || (state.user.role === 'user' && state.user.can_post === 1);
+
   const displayName = state.user.display_name || state.user.username;
   $('drawer-user-title').textContent = state.user.username.toUpperCase();
   $('current-user-name').textContent = displayName;
 
   const roleEl = $('current-user-role');
-  roleEl.textContent = state.user.role === 'admin' ? 'Admin' : 'Thành viên';
-  roleEl.classList.toggle('admin', state.user.role === 'admin');
+  roleEl.textContent = isAdmin ? 'Admin' : isGuest ? 'Khách (PG)' : 'Nhân viên';
+  roleEl.classList.toggle('admin', isAdmin);
+  roleEl.classList.toggle('guest', isGuest);
 
-  const canPost = state.user.role === 'admin' || state.user.can_post === 1;
+  // Phân quyền thanh menu trái: Khách (PG) CHỈ thấy Đăng ký & Lịch PG, Check-in, Cài đặt giao diện và Đăng xuất
+  $('nav-home').classList.toggle('hidden', isGuest);
   $('nav-new-post').classList.toggle('hidden', !canPost);
-  $('nav-admin').classList.toggle('hidden', state.user.role !== 'admin');
-  $('marquee-setting-box').classList.toggle('hidden', state.user.role !== 'admin');
-  $('expired-coupon-setting-box').classList.toggle('hidden', state.user.role !== 'admin');
+  $('nav-coupons').classList.toggle('hidden', isGuest);
+  $('nav-staff-schedule').classList.toggle('hidden', isGuest);
+  $('nav-pg-schedule').classList.remove('hidden');
+  $('nav-checkin').classList.remove('hidden');
+  $('nav-admin').classList.toggle('hidden', !isAdmin);
+  const settingsLbl = $('nav-settings-label');
+  if (settingsLbl) settingsLbl.textContent = isGuest ? 'Cài đặt giao diện' : 'Cài đặt';
+
+  // Phân quyền trong Modal Cài đặt: Khách (PG) CHỈ hiện khối chọn Giao diện
+  $('marquee-setting-box').classList.toggle('hidden', !isAdmin);
+  $('expired-coupon-setting-box').classList.toggle('hidden', !isAdmin);
+  $('push-setting-box').classList.toggle('hidden', isGuest);
+  $('staff-change-pass-box')?.classList.toggle('hidden', isGuest);
+  const settingsTitle = $('settings-modal-title');
+  if (settingsTitle) settingsTitle.textContent = isGuest ? 'Cài đặt giao diện' : 'Cài đặt';
 
   loadAppSettings();
   handleRoute();
@@ -238,8 +256,17 @@ function enterApp() {
 
 /* ==================== ROUTING (URL HASH) ==================== */
 function showView(viewId) {
-  for (const id of ['view-list', 'view-detail', 'view-admin', 'view-coupons']) {
-    $(id).classList.toggle('hidden', id !== viewId);
+  for (const id of [
+    'view-list',
+    'view-detail',
+    'view-admin',
+    'view-coupons',
+    'view-staff-schedule',
+    'view-pg-schedule',
+    'view-checkin',
+  ]) {
+    const node = $(id);
+    if (node) node.classList.toggle('hidden', id !== viewId);
   }
   if (viewId !== 'view-detail') {
     $('view-detail').classList.remove('has-dock-thumbs', 'has-dock-expanded');
@@ -250,7 +277,38 @@ function showView(viewId) {
 async function handleRoute() {
   if (!state.user) return;
   closeDrawer();
-  const hash = window.location.hash || '#home';
+  const isGuest = state.user.role === 'guest';
+  const hash = window.location.hash || (isGuest ? '#pg-schedule' : '#home');
+
+  // Chặn hoàn toàn mọi route nội bộ đối với tài khoản Khách (PG)
+  if (isGuest && hash !== '#pg-schedule' && hash !== '#checkin') {
+    window.location.hash = '#pg-schedule';
+    showView('view-pg-schedule');
+    setActiveNav('pg-schedule');
+    if (window.DMX275Ops) await window.DMX275Ops.openPGSchedule();
+    return;
+  }
+
+  if (hash === '#pg-schedule') {
+    showView('view-pg-schedule');
+    setActiveNav('pg-schedule');
+    if (window.DMX275Ops) await window.DMX275Ops.openPGSchedule();
+    return;
+  }
+
+  if (hash === '#checkin') {
+    showView('view-checkin');
+    setActiveNav('checkin');
+    if (window.DMX275Ops) await window.DMX275Ops.openCheckin();
+    return;
+  }
+
+  if (hash === '#staff-schedule' && !isGuest) {
+    showView('view-staff-schedule');
+    setActiveNav('staff-schedule');
+    if (window.DMX275Ops) await window.DMX275Ops.openStaffSchedule();
+    return;
+  }
 
   if (hash === '#admin' && state.user.role === 'admin') {
     showView('view-admin');
@@ -259,7 +317,7 @@ async function handleRoute() {
     return;
   }
 
-  if (hash === '#coupons') {
+  if (hash === '#coupons' && !isGuest) {
     showView('view-coupons');
     setActiveNav('coupons');
     await openCouponsView();
@@ -267,7 +325,7 @@ async function handleRoute() {
   }
 
   const postMatch = hash.match(/^#post-(\d+)$/);
-  if (postMatch) {
+  if (postMatch && !isGuest) {
     showView('view-detail');
     setActiveNav('home');
     await loadPostDetail(Number(postMatch[1]));
@@ -532,6 +590,37 @@ function renderNewFilesPreview() {
   }
 }
 
+async function compressPostImageForUpload(file) {
+  if (!file || !file.type) return file;
+  const low = file.type.toLowerCase();
+  if (low === 'image/gif' || low === 'image/avif') return file;
+  try {
+    const bitmap = await createImageBitmap(file);
+    const maxSide = 1600;
+    let w = bitmap.width;
+    let h = bitmap.height;
+    if (Math.max(w, h) > maxSide) {
+      const ratio = maxSide / Math.max(w, h);
+      w = Math.round(w * ratio);
+      h = Math.round(h * ratio);
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(bitmap, 0, 0, w, h);
+    bitmap.close();
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', 0.84));
+    if (blob && blob.size > 0 && blob.size < file.size) {
+      const baseName = (file.name || 'image').replace(/\.[^.]+$/, '');
+      return new File([blob], `${baseName}.webp`, { type: 'image/webp' });
+    }
+  } catch {
+    // Fallback dùng ảnh gốc nếu trình duyệt không hỗ trợ WebP canvas
+  }
+  return file;
+}
+
 async function handlePostSubmit(e) {
   e.preventDefault();
   const errEl = $('post-form-error');
@@ -543,9 +632,15 @@ async function handlePostSubmit(e) {
   const category = $('post-category').value.trim() || 'Chung';
   const content = $('post-content').value.trim();
 
+  if (state.selectedFiles.length > 12) {
+    errEl.textContent = 'Mỗi bài viết chỉ cho phép tối đa 12 ảnh.';
+    errEl.classList.remove('hidden');
+    return;
+  }
+
   btn.disabled = true;
   const oldText = btn.textContent;
-  btn.textContent = state.selectedFiles.length > 0 ? 'Đang tải ảnh gốc...' : 'Đang lưu...';
+  btn.textContent = state.selectedFiles.length > 0 ? 'Đang nén & tải ảnh...' : 'Đang lưu...';
 
   try {
     const formData = new FormData();
@@ -558,7 +653,8 @@ async function handlePostSubmit(e) {
     }
 
     for (const rawFile of state.selectedFiles) {
-      formData.append('images', rawFile, rawFile.name);
+      const optimized = await compressPostImageForUpload(rawFile);
+      formData.append('images', optimized, optimized.name);
     }
 
     const url = editId ? `/api/posts/${editId}` : '/api/posts';
@@ -616,17 +712,31 @@ async function loadAdminDashboard() {
   }
 }
 
+function roleDisplayLabel(role) {
+  if (role === 'admin') return 'Admin';
+  if (role === 'guest') return 'Khách (PG)';
+  return 'Nhân viên';
+}
+
 function renderUsersTable(users) {
   const tbody = $('users-tbody');
   tbody.innerHTML = users
     .map((u) => {
       const isSelf = u.id === state.user.id;
+      const postPermLabel =
+        u.role === 'admin'
+          ? 'Toàn quyền'
+          : u.role === 'guest'
+          ? 'Chỉ PG + Check-in'
+          : u.can_post === 1
+          ? 'Đăng bài & dán lịch NV'
+          : 'Chỉ xem';
       return `
         <tr>
           <td><strong>${escapeHtml(u.username)}</strong></td>
           <td>${escapeHtml(u.display_name || '')}</td>
-          <td><span class="tag">${u.role === 'admin' ? 'Admin' : 'Thường'}</span></td>
-          <td>${u.role === 'admin' || u.can_post === 1 ? 'Được đăng' : 'Chỉ xem'}</td>
+          <td><span class="tag ${u.role === 'guest' ? 'tag-guest' : ''}">${roleDisplayLabel(u.role)}</span></td>
+          <td>${postPermLabel}</td>
           <td>${u.post_count || 0}</td>
           <td>${u.is_active === 1 ? '<span class="status-ok">Hoạt động</span>' : '<span class="status-locked">Đã khóa</span>'}</td>
           <td>
@@ -634,7 +744,12 @@ function renderUsersTable(users) {
               <button class="btn btn-ghost btn-sm" data-act="rename" data-id="${u.id}" data-name="${escapeHtml(u.username)}" data-display="${escapeHtml(u.display_name || '')}">Đổi tên</button>
               <button class="btn btn-ghost btn-sm" data-act="reset" data-id="${u.id}" data-name="${escapeHtml(u.username)}">Đổi MK</button>
               ${
-                !isSelf && u.role !== 'admin'
+                !isSelf
+                  ? `<button class="btn btn-ghost btn-sm" data-act="change-role" data-id="${u.id}" data-name="${escapeHtml(u.username)}" data-role="${escapeHtml(u.role)}">Loại TK</button>`
+                  : ''
+              }
+              ${
+                !isSelf && u.role === 'user'
                   ? `<button class="btn btn-ghost btn-sm" data-act="toggle-post" data-id="${u.id}" data-val="${u.can_post === 1 ? 0 : 1}">${u.can_post === 1 ? 'Tắt đăng' : 'Bật đăng'}</button>`
                   : ''
               }
@@ -678,14 +793,34 @@ function renderUsersTable(users) {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ password: pw }),
           });
-          showToast(`Đã đổi mật khẩu cho ${btn.dataset.name}.`);
+          showToast(`Đã đổi mật khẩu cho ${btn.dataset.name}. Phiên cũ đã được đăng xuất.`);
+        } else if (act === 'change-role') {
+          const cur = btn.dataset.role;
+          const choice = prompt(
+            `Chọn loại tài khoản mới cho "${btn.dataset.name}" (hiện tại: ${roleDisplayLabel(cur)}):\n1 = Tài khoản thường (Nhân viên)\n2 = Tài khoản khách (PG)\n3 = Admin`,
+            cur === 'user' ? '1' : cur === 'guest' ? '2' : '3'
+          );
+          if (!choice) return;
+          const map = { '1': 'user', '2': 'guest', '3': 'admin' };
+          const nextRole = map[choice.trim()];
+          if (!nextRole) {
+            showToast('Hãy nhập 1, 2 hoặc 3.');
+            return;
+          }
+          await apiFetch(`/api/admin/users/${id}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ role: nextRole }),
+          });
+          showToast(`Đã đổi "${btn.dataset.name}" sang ${roleDisplayLabel(nextRole)}.`);
+          await loadAdminDashboard();
         } else if (act === 'toggle-post') {
           await apiFetch(`/api/admin/users/${id}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ can_post: Number(btn.dataset.val) }),
           });
-          showToast('Đã cập nhật quyền đăng bài.');
+          showToast('Đã cập nhật quyền đăng bài & dán lịch NV.');
           await loadAdminDashboard();
         } else if (act === 'toggle-lock') {
           await apiFetch(`/api/admin/users/${id}`, {
@@ -1078,8 +1213,32 @@ $('nav-settings').addEventListener('click', () => {
   syncThemePickerUI(getSavedTheme());
   $('marquee-input').value = state.marqueeText;
   $('settings-modal').classList.remove('hidden');
-  refreshPushUI();
-  syncExpiredCouponUI();
+  if (state.user && state.user.role !== 'guest') {
+    refreshPushUI();
+    syncExpiredCouponUI();
+  }
+});
+$('nav-staff-schedule')?.addEventListener('click', () => {
+  closeDrawer();
+  window.location.hash = '#staff-schedule';
+});
+$('nav-pg-schedule')?.addEventListener('click', () => {
+  closeDrawer();
+  window.location.hash = '#pg-schedule';
+});
+$('nav-checkin')?.addEventListener('click', () => {
+  closeDrawer();
+  window.location.hash = '#checkin';
+});
+$('btn-settings-change-pass')?.addEventListener('click', () => {
+  $('settings-modal').classList.add('hidden');
+  $('password-form').reset();
+  $('pass-form-error').classList.add('hidden');
+  $('password-modal').classList.remove('hidden');
+});
+$('new-role')?.addEventListener('change', () => {
+  const wrap = $('new-can-post-wrap');
+  if (wrap) wrap.classList.toggle('hidden', $('new-role').value !== 'user');
 });
 $('nav-admin').addEventListener('click', () => {
   closeDrawer();
@@ -1199,6 +1358,7 @@ $('create-user-form').addEventListener('submit', async (e) => {
       }),
     });
     e.target.reset();
+    $('new-can-post-wrap')?.classList.remove('hidden');
     showToast('Đã tạo tài khoản mới thành công.');
     await loadAdminDashboard();
   } catch (err) {
@@ -1756,6 +1916,18 @@ $('btn-clear-claimed-coupons').addEventListener('click', async () => {
     showToast(err.message);
   }
 });
+
+window.DMX275Core = {
+  state,
+  $,
+  escapeHtml,
+  formatDate,
+  showToast,
+  apiFetch,
+  openLightbox,
+  copyTextToClipboard,
+  normSearchStr,
+};
 
 window.addEventListener('hashchange', handleRoute);
 

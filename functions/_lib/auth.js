@@ -1,8 +1,13 @@
 const COOKIE_NAME = 'cf_portal_session';
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 ngày
+const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000; // 15 phút
+const RATE_LIMIT_MAX_FAILS = 5;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+
+// Cache schema check theo từng instance DB để tránh chạy PRAGMA lặp lại mọi request
+const schemaStateCache = new WeakMap();
 
 function bytesToHex(bytes) {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
@@ -112,7 +117,12 @@ export async function verifyJwt(token, secret) {
   if (parts.length !== 3) return null;
   const [header, body, sig] = parts;
   const key = await importHmacKey(secret);
-  const sigBytes = base64UrlDecodeToBytes(sig);
+  let sigBytes;
+  try {
+    sigBytes = base64UrlDecodeToBytes(sig);
+  } catch {
+    return null;
+  }
   const valid = await crypto.subtle.verify('HMAC', key, sigBytes, encoder.encode(`${header}.${body}`));
   if (!valid) return null;
 
@@ -134,7 +144,12 @@ export function parseCookies(request) {
     if (idx === -1) continue;
     const k = part.slice(0, idx).trim();
     const v = part.slice(idx + 1).trim();
-    if (k) cookies[k] = decodeURIComponent(v);
+    if (!k) continue;
+    try {
+      cookies[k] = decodeURIComponent(v);
+    } catch {
+      cookies[k] = v;
+    }
   }
   return cookies;
 }
@@ -171,9 +186,160 @@ export function jsonResponse(data, status = 200, extraHeaders = {}) {
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
       ...extraHeaders,
     },
   });
+}
+
+/**
+ * Chuẩn hóa vai trò hiệu lực của tài khoản:
+ * - 'admin': Quản trị viên
+ * - 'user' : Tài khoản thường (Nhân viên)
+ * - 'guest': Tài khoản khách (PG)
+ * Tương thích ngược với bảng users D1 cũ có CHECK (role IN ('admin', 'user')).
+ */
+export function resolveEffectiveRole(row) {
+  if (!row) return 'guest';
+  if (row.role === 'admin') return 'admin';
+  if (row.role === 'guest' || row.account_type === 'guest') return 'guest';
+  return 'user';
+}
+
+export function formatPublicUser(row) {
+  const role = resolveEffectiveRole(row);
+  return {
+    id: row.id,
+    username: row.username,
+    display_name: row.display_name || '',
+    role,
+    can_post: role === 'admin' ? 1 : role === 'guest' ? 0 : Number(row.can_post) === 1 ? 1 : 0,
+    is_active: Number(row.is_active ?? 1),
+    created_at: row.created_at,
+  };
+}
+
+/**
+ * Tự động nâng cấp cột account_type & token_version trên bảng users cũ (ZERO downtime, không DROP TABLE).
+ */
+export async function ensureUsersSchema(env) {
+  const cached = schemaStateCache.get(env.DB);
+  if (cached) return cached;
+
+  const { results: cols } = await env.DB.prepare('PRAGMA table_info(users)').all();
+  const names = new Set((cols || []).map((c) => c.name));
+
+  if (!names.has('account_type')) {
+    await env.DB.prepare("ALTER TABLE users ADD COLUMN account_type TEXT NOT NULL DEFAULT ''").run().catch(() => {});
+  }
+  if (!names.has('token_version')) {
+    await env.DB.prepare('ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1').run().catch(() => {});
+  }
+
+  const meta = await env.DB.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").first();
+  const tableSql = String(meta?.sql || '');
+  const supportsGuestInRoleCheck =
+    !tableSql.includes('CHECK') || tableSql.includes("'guest'") || tableSql.includes('"guest"');
+
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS login_attempts (
+      key TEXT PRIMARY KEY,
+      fail_count INTEGER NOT NULL DEFAULT 0,
+      window_start INTEGER NOT NULL,
+      locked_until INTEGER NOT NULL DEFAULT 0
+    )`
+  ).run();
+
+  const state = { supportsGuestInRoleCheck };
+  schemaStateCache.set(env.DB, state);
+  return state;
+}
+
+/**
+ * Chuyển đổi vai trò mong muốn ('admin' | 'user' | 'guest') sang cặp cột lưu an toàn trong D1.
+ */
+export async function mapRoleForStorage(env, desiredRole, desiredCanPost) {
+  const schema = await ensureUsersSchema(env);
+  if (desiredRole === 'admin') {
+    return { dbRole: 'admin', accountType: 'admin', canPost: 1, effectiveRole: 'admin' };
+  }
+  if (desiredRole === 'guest') {
+    return {
+      dbRole: schema.supportsGuestInRoleCheck ? 'guest' : 'user',
+      accountType: 'guest',
+      canPost: 0,
+      effectiveRole: 'guest',
+    };
+  }
+  return {
+    dbRole: 'user',
+    accountType: 'user',
+    canPost: desiredCanPost === false || desiredCanPost === 0 ? 0 : 1,
+    effectiveRole: 'user',
+  };
+}
+
+export async function bumpTokenVersion(env, userId) {
+  await ensureUsersSchema(env);
+  await env.DB.prepare('UPDATE users SET token_version = COALESCE(token_version, 1) + 1 WHERE id = ?')
+    .bind(userId)
+    .run();
+}
+
+export function getClientIp(request) {
+  const cfIp = (request.headers.get('CF-Connecting-IP') || '').trim();
+  if (cfIp) return cfIp.slice(0, 64);
+  const xff = (request.headers.get('X-Forwarded-For') || '').split(',')[0].trim();
+  return (xff || 'unknown').slice(0, 64);
+}
+
+export async function checkLoginRateLimit(env, ip, username) {
+  await ensureUsersSchema(env);
+  const key = `${ip}|${String(username || '').trim().toLowerCase().slice(0, 48)}`;
+  const now = Date.now();
+  const row = await env.DB.prepare(
+    'SELECT fail_count, window_start, locked_until FROM login_attempts WHERE key = ?'
+  )
+    .bind(key)
+    .first();
+
+  if (!row) return { blocked: false, key };
+  if (Number(row.locked_until || 0) > now) {
+    const retrySec = Math.max(1, Math.ceil((Number(row.locked_until) - now) / 1000));
+    return { blocked: true, retryAfterSec: retrySec, key };
+  }
+  return { blocked: false, key };
+}
+
+export async function recordLoginFailure(env, key) {
+  await ensureUsersSchema(env);
+  const now = Date.now();
+  const row = await env.DB.prepare('SELECT fail_count, window_start FROM login_attempts WHERE key = ?')
+    .bind(key)
+    .first();
+
+  let failCount = 1;
+  let windowStart = now;
+  if (row && now - Number(row.window_start || 0) <= RATE_LIMIT_WINDOW_MS) {
+    failCount = Number(row.fail_count || 0) + 1;
+    windowStart = Number(row.window_start);
+  }
+  const lockedUntil = failCount >= RATE_LIMIT_MAX_FAILS ? now + RATE_LIMIT_WINDOW_MS : 0;
+
+  await env.DB.prepare(
+    `INSERT INTO login_attempts (key, fail_count, window_start, locked_until)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET
+       fail_count = excluded.fail_count,
+       window_start = excluded.window_start,
+       locked_until = excluded.locked_until`
+  )
+    .bind(key, failCount, windowStart, lockedUntil)
+    .run();
+}
+
+export async function clearLoginFailures(env, key) {
+  await env.DB.prepare('DELETE FROM login_attempts WHERE key = ?').bind(key).run().catch(() => {});
 }
 
 /**
@@ -181,6 +347,7 @@ export function jsonResponse(data, status = 200, extraHeaders = {}) {
  * nếu bảng users chưa có bất kỳ tài khoản admin nào.
  */
 export async function ensureBootstrapAdmin(env) {
+  await ensureUsersSchema(env);
   const existing = await env.DB.prepare("SELECT id FROM users WHERE role = 'admin' LIMIT 1").first();
   if (existing) return;
 
@@ -191,8 +358,8 @@ export async function ensureBootstrapAdmin(env) {
   const salt = generateSaltHex();
   const passwordHash = await hashPassword(adminPass, salt);
   await env.DB.prepare(
-    `INSERT OR IGNORE INTO users (username, display_name, password_hash, salt, role, can_post, is_active, created_at)
-     VALUES (?, ?, ?, ?, 'admin', 1, 1, ?)`
+    `INSERT OR IGNORE INTO users (username, display_name, password_hash, salt, role, account_type, can_post, is_active, token_version, created_at)
+     VALUES (?, ?, ?, ?, 'admin', 'admin', 1, 1, 1, ?)`
   )
     .bind(adminUser, 'Quản trị viên', passwordHash, salt, Date.now())
     .run();
@@ -211,16 +378,25 @@ export async function getSessionUser(request, env) {
   }
   if (!payload || !payload.sub) return null;
 
+  await ensureUsersSchema(env);
+
   const user = await env.DB.prepare(
-    'SELECT id, username, display_name, role, can_post, is_active, created_at FROM users WHERE id = ?'
+    'SELECT id, username, display_name, role, account_type, can_post, is_active, token_version, created_at FROM users WHERE id = ?'
   )
     .bind(payload.sub)
     .first();
 
   if (!user || user.is_active !== 1) return null;
-  return user;
+
+  const dbVersion = Number(user.token_version ?? 1);
+  // Token mới có tv; token cũ trước nâng cấp (không có tv) chỉ hợp lệ khi dbVersion === 1
+  const tokenVersion = payload.tv === undefined ? 1 : Number(payload.tv);
+  if (tokenVersion !== dbVersion) return null;
+
+  return formatPublicUser(user);
 }
 
+/** Mọi tài khoản đã đăng nhập (admin, user/Nhân viên, guest/PG) */
 export async function requireAuth(request, env) {
   const user = await getSessionUser(request, env);
   if (!user) {
@@ -229,6 +405,34 @@ export async function requireAuth(request, env) {
   return { user };
 }
 
+/** Chỉ tài khoản nội bộ (Admin hoặc Nhân viên thường) — CHẶN tuyệt đối tài khoản Khách (PG) */
+export async function requireStaff(request, env) {
+  const auth = await requireAuth(request, env);
+  if (auth.error) return auth;
+  if (auth.user.role === 'guest') {
+    return {
+      error: jsonResponse(
+        { error: 'Tài khoản Khách (PG) chỉ được phép truy cập mục Đăng ký lịch PG, Check-in và Cài đặt giao diện.' },
+        403
+      ),
+    };
+  }
+  return auth;
+}
+
+/** Chỉ Admin hoặc Tài khoản thường có chức năng đăng bài (can_post = 1) */
+export async function requireStaffCanPost(request, env) {
+  const auth = await requireStaff(request, env);
+  if (auth.error) return auth;
+  if (auth.user.role !== 'admin' && auth.user.can_post !== 1) {
+    return {
+      error: jsonResponse({ error: 'Chỉ Admin hoặc tài khoản nhân viên có quyền đăng bài mới thực hiện được thao tác này.' }, 403),
+    };
+  }
+  return auth;
+}
+
+/** Chỉ Admin */
 export async function requireAdmin(request, env) {
   const auth = await requireAuth(request, env);
   if (auth.error) return auth;
