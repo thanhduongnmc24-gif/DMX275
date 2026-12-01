@@ -1,9 +1,5 @@
 import { jsonResponse, requireAdmin, requireAuth } from '../../_lib/auth.js';
-import {
-  ensurePGAndCheckinTables,
-  isValidAppsScriptUrl,
-  pushCheckinToAppsScript,
-} from '../../_lib/pg-schedule.js';
+import { ensurePGAndCheckinTables } from '../../_lib/pg-schedule.js';
 import { enforceR2Quota, uploadCheckinImageToR2 } from '../../_lib/r2.js';
 import { ensureStaffSchedulesTable } from '../../_lib/staff-schedule.js';
 
@@ -126,8 +122,7 @@ export async function onRequestGet(context) {
 
 /**
  * POST /api/checkins (multipart/form-data)
- * - Lưu ảnh minh chứng (đã đóng dấu giờ & GPS) vào R2 (`checkins/YYYY-MM/...`), lưu bản ghi vào D1
- * - Đồng bộ ngầm sang Google Apps Script nếu cấu hình APPS_SCRIPT_URL
+ * - Lưu ảnh minh chứng (đã đóng dấu giờ & GPS) trực tiếp vào Cloudflare R2 (`checkins/YYYY-MM/...`), lưu bản ghi vào D1.
  */
 export async function onRequestPost(context) {
   const { request, env } = context;
@@ -221,29 +216,6 @@ export async function onRequestPost(context) {
 
   const checkinId = insertRes.meta.last_row_id;
   await enforceR2Quota(env);
-
-  if (isValidAppsScriptUrl(env.APPS_SCRIPT_URL) && typeof context.waitUntil === 'function') {
-    context.waitUntil(
-      pushCheckinToAppsScript(
-        env,
-        checkinId,
-        {
-          ho_ten: hoTen,
-          nhom,
-          bo_phan: boPhan,
-          tuyen,
-          dia_diem: diaDiem || 'Tại vị trí GPS',
-          ghi_chu: ghiChu,
-          lat: hasCoords ? lat : null,
-          lng: hasCoords ? lng : null,
-          accuracy,
-          link_maps: finalMapsUrl,
-        },
-        uploaded.buffer,
-        uploaded.content_type
-      )
-    );
-  }
 
   return jsonResponse(
     {

@@ -469,7 +469,6 @@
     staff: [],
     weeks: [],
     canManage: false,
-    appsScriptConfigured: false,
     regWeekKind: 'current',
     regDraft: ['', '', '', '', '', '', ''],
     teamWeekKind: 'current',
@@ -513,25 +512,15 @@
     if (tab === 'manage') renderPGManageTable();
   }
 
-  async function openPGSchedule(forceSync = false) {
+  async function openPGSchedule() {
     try {
-      const data = await apiFetch(`/api/pg/schedule${forceSync ? '?sync=1' : ''}`);
+      const data = await apiFetch('/api/pg/schedule');
       pgState.staff = data.staff || [];
       pgState.weeks = data.weeks || [];
       pgState.canManage = Boolean(data.can_manage_staff);
-      pgState.appsScriptConfigured = Boolean(data.apps_script_configured);
 
       $('pg-tab-manage')?.classList.toggle('hidden', !pgState.canManage);
-      $('btn-pg-sync-sheet')?.classList.toggle('hidden', !pgState.canManage || !pgState.appsScriptConfigured);
       if ($('pg-total-badge')) $('pg-total-badge').textContent = String(pgState.staff.length);
-
-      if (forceSync && data.sync_info) {
-        if (data.sync_info.synced) {
-          showToast(`Đã đồng bộ ${data.sync_info.staffSynced} PG từ Google Sheet.`);
-        } else if (data.sync_info.error) {
-          showToast(`Đồng bộ Sheet lỗi: ${data.sync_info.error}`);
-        }
-      }
 
       renderPGRegisterSection();
       renderPGTeamSchedule();
@@ -778,7 +767,7 @@
     const tbody = $('pg-manage-tbody');
     if (!tbody || !pgState.canManage) return;
     if (!pgState.staff.length) {
-      tbody.innerHTML = '<tr><td colspan="4" class="muted" style="text-align:center;padding:18px">Chưa có PG nào. Hãy thêm ở trên hoặc đồng bộ từ Google Sheet.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="4" class="muted" style="text-align:center;padding:18px">Chưa có PG nào. Hãy thêm PG ở biểu mẫu phía trên.</td></tr>';
       return;
     }
     tbody.innerHTML = pgState.staff
@@ -816,8 +805,7 @@
   document.querySelectorAll('#pg-subtabs .coupon-tab').forEach((btn) => {
     btn.addEventListener('click', () => switchPGSubtab(btn.dataset.pgtab));
   });
-  $('btn-pg-reload')?.addEventListener('click', () => openPGSchedule(false));
-  $('btn-pg-sync-sheet')?.addEventListener('click', () => openPGSchedule(true));
+  $('btn-pg-reload')?.addEventListener('click', () => openPGSchedule());
 
   document.querySelectorAll('#pg-week-selector .ops-seg-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -962,7 +950,7 @@
   });
 
   /* ==========================================================================
-   * 3. CHECK-IN PHÁT TỜ RƠI (CLOUDFLARE D1 + R2 + ĐỒNG BỘ NGẦM GOOGLE SHEET)
+   * 3. CHECK-IN PHÁT TỜ RƠI (CLOUDFLARE D1 + R2)
    * ========================================================================== */
   const ciState = {
     subtab: 'form',
@@ -1324,7 +1312,6 @@
       const body = document.createElement('div');
       body.className = 'ci-history-body';
       const safeMap = safeHttpUrl(item.link_maps);
-      const safeDrive = safeHttpUrl(item.sync_drive_url);
       body.innerHTML =
         `<div class="ci-history-name">#${list.length - idx} ${escapeHtml(item.ho_ten)} <span class="tag">${escapeHtml(item.nhom)}</span></div>` +
         `<div class="muted" style="font-size:0.8rem">🕒 ${escapeHtml(formatDate(item.created_at))} • 🛣️ ${escapeHtml(item.tuyen)}</div>` +
@@ -1332,7 +1319,6 @@
         (item.ghi_chu ? `<div class="muted" style="font-size:0.8rem">💬 ${escapeHtml(item.ghi_chu)}</div>` : '') +
         `<div class="ci-history-links">` +
           (safeMap ? `<a href="${escapeHtml(safeMap)}" target="_blank" rel="noopener noreferrer">🗺️ Google Maps ↗</a>` : '') +
-          (safeDrive ? `<a href="${escapeHtml(safeDrive)}" target="_blank" rel="noopener noreferrer">☁️ Drive ↗</a>` : '') +
           (isAdmin ? `<button type="button" class="btn btn-danger-outline btn-sm" data-del-ci="${item.id}" style="padding:2px 8px;font-size:0.74rem">Xóa</button>` : '') +
         `</div>`;
 

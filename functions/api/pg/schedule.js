@@ -3,16 +3,13 @@ import {
   ensurePGAndCheckinTables,
   getPGTwoWeeksData,
   getTwoPGWeekMetas,
-  isValidAppsScriptUrl,
   normalizePGShiftValue,
-  pushPGShiftToAppsScript,
-  syncFromAppsScript,
 } from '../../_lib/pg-schedule.js';
 
 /**
  * GET /api/pg/schedule
  * - Cho phép cả 3 vai trò: Admin, Nhân viên thường và Khách (PG).
- * - Chỉ trả danh sách & lịch 2 tuần của PG (tuyệt đối không trả dữ liệu Nhân viên).
+ * - Chỉ trả danh sách & lịch 2 tuần của PG từ Cloudflare D1 (tuyệt đối không trả dữ liệu Nhân viên).
  */
 export async function onRequestGet(context) {
   const { request, env } = context;
@@ -21,38 +18,17 @@ export async function onRequestGet(context) {
 
   await ensurePGAndCheckinTables(env);
 
-  const url = new URL(request.url);
-  const wantSync = url.searchParams.get('sync') === '1';
   const canManage = auth.user.role === 'admin' || (auth.user.role === 'user' && auth.user.can_post === 1);
-  const appsScriptConfigured = isValidAppsScriptUrl(env.APPS_SCRIPT_URL);
-
-  // Tự động nạp lần đầu từ Google Sheet nếu bảng pg_staff đang trống và đã cấu hình APPS_SCRIPT_URL
-  let syncInfo = null;
-  if (appsScriptConfigured) {
-    const cntRow = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM pg_staff WHERE is_active = 1').first();
-    const isEmpty = Number(cntRow?.cnt || 0) === 0;
-    if (isEmpty || (wantSync && canManage)) {
-      try {
-        syncInfo = await syncFromAppsScript(env, { overwriteShifts: wantSync && canManage });
-      } catch (err) {
-        syncInfo = { synced: false, error: err.message || 'Không đồng bộ được từ Google Sheet.' };
-      }
-    }
-  }
-
   const payload = await getPGTwoWeeksData(env);
   return jsonResponse({
     ...payload,
     can_manage_staff: canManage,
-    apps_script_configured: appsScriptConfigured,
-    sync_info: syncInfo,
   });
 }
 
 /**
  * POST /api/pg/schedule
- * - Lưu đăng ký ca 7 ngày cho 1 PG trong Tuần hiện tại hoặc Tuần tiếp theo.
- * - Lưu chính trên Cloudflare D1 + đồng bộ ngầm về Google Sheet nếu cấu hình APPS_SCRIPT_URL.
+ * - Lưu đăng ký ca 7 ngày cho 1 PG trong Tuần hiện tại hoặc Tuần tiếp theo trực tiếp trên Cloudflare D1.
  */
 export async function onRequestPost(context) {
   const { request, env } = context;
@@ -120,17 +96,6 @@ export async function onRequestPost(context) {
       now
     )
     .run();
-
-  // Đồng bộ ngầm về Google Sheet nếu đã cấu hình APPS_SCRIPT_URL
-  if (isValidAppsScriptUrl(env.APPS_SCRIPT_URL) && typeof context.waitUntil === 'function') {
-    context.waitUntil(
-      pushPGShiftToAppsScript(env, {
-        weekKey,
-        staffName: pgRow.name,
-        shifts: normalizedShifts,
-      })
-    );
-  }
 
   const updated = await getPGTwoWeeksData(env);
   return jsonResponse({

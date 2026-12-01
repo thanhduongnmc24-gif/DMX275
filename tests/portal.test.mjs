@@ -12,6 +12,9 @@ import {
 import { detectSafeImageMime, validateImageFile } from '../functions/_lib/r2.js';
 import { isAllowedPushEndpoint } from '../functions/_lib/webpush.js';
 import { normalizePGShiftValue } from '../functions/_lib/pg-schedule.js';
+import { signCheckinImageUrl, verifyCheckinImageSignature } from '../functions/_lib/sync-bridge.js';
+import * as syncOpsApi from '../functions/api/sync/ops.js';
+import * as syncFlyerApi from '../functions/api/sync/flyer-plan.js';
 
 import * as postsApi from '../functions/api/posts/index.js';
 import * as couponsApi from '../functions/api/coupons/index.js';
@@ -356,4 +359,126 @@ test('RBAC & Token Version: Guest (PG) is blocked (403) from Posts, Coupons, Sta
   const decoded = await verifyJwt(tok, JWT_SECRET);
   assert.equal(decoded.sub, 3);
   assert.equal(decoded.tv, 1);
+});
+
+test('Cloudflare D1+R2 Sync Bridge: enforces DMX_SYNC_SECRET, returns signed R2 check-in URLs, blocks posts/ signed URLs', async () => {
+  const SYNC_SECRET = 'dmx-sync-bridge-secret-unit-test-123456';
+  const JWT_SECRET = 'jwt-secret-for-image-signing-test-123456';
+  let savedFlyer = null;
+
+  const mockDb = {
+    prepare(sql) {
+      return {
+        _binds: [],
+        bind(...args) {
+          this._binds = args;
+          return this;
+        },
+        async first() {
+          if (sql.includes('FROM flyer_assignments')) return savedFlyer ? { payload_json: savedFlyer } : null;
+          return null;
+        },
+        async all() {
+          if (sql.includes('FROM pg_staff')) {
+            return { results: [{ id: 1, name: 'PG Test 01', department: 'Samsung', sort_order: 1 }] };
+          }
+          if (sql.includes('FROM checkins')) {
+            return {
+              results: [
+                {
+                  id: 10,
+                  nhom: 'PG',
+                  ho_ten: 'PG Test 01',
+                  bo_phan: 'Samsung',
+                  tuyen: 'Tuyến 1',
+                  dia_diem: 'Chợ trung tâm',
+                  ghi_chu: '',
+                  lat: 10.77,
+                  lng: 106.7,
+                  accuracy: 10,
+                  link_maps: 'https://www.google.com/maps?q=10.77,106.7',
+                  r2_key: 'checkins/2026-12/sample.jpg',
+                  created_at: 1796100000000,
+                },
+              ],
+            };
+          }
+          return { results: [] };
+        },
+        async run() {
+          if (sql.includes('INSERT INTO flyer_assignments')) {
+            savedFlyer = this._binds[0];
+          }
+          return { meta: { last_row_id: 1, changes: 1 } };
+        },
+      };
+    },
+    async batch(stmts) {
+      return Promise.all(stmts.map((s) => s.run()));
+    },
+  };
+
+  const jpegBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+  const mockBucket = {
+    async get(key) {
+      if (key === 'checkins/2026-12/sample.jpg') {
+        return {
+          body: jpegBytes,
+          httpEtag: '"etag-ci-1"',
+          writeHttpMetadata(h) {
+            h.set('Content-Type', 'image/jpeg');
+          },
+        };
+      }
+      return null;
+    },
+  };
+
+  const env = { DB: mockDb, BUCKET: mockBucket, JWT_SECRET, DMX_SYNC_SECRET: SYNC_SECRET };
+
+  // 1. Rejects missing or wrong DMX_SYNC_SECRET (401)
+  const unauthRes = await syncOpsApi.onRequestGet({
+    request: new Request('https://dmx275.pages.dev/api/sync/ops'),
+    env,
+  });
+  assert.equal(unauthRes.status, 401);
+
+  // 2. Authorized POST /api/sync/flyer-plan saves into D1
+  const postRes = await syncFlyerApi.onRequestPost({
+    request: new Request('https://dmx275.pages.dev/api/sync/flyer-plan', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${SYNC_SECRET}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tuan: '30/11 - 06/12', cacTuyen: [], cacPhanCong: [{ tuyenId: '1' }] }),
+    }),
+    env,
+  });
+  assert.equal(postRes.status, 200);
+  assert.ok(savedFlyer);
+
+  // 3. Authorized GET /api/sync/ops returns PG, NV, flyerPlan & signed Cloudflare R2 image URL
+  const getRes = await syncOpsApi.onRequestGet({
+    request: new Request('https://dmx275.pages.dev/api/sync/ops', {
+      headers: { Authorization: `Bearer ${SYNC_SECRET}` },
+    }),
+    env,
+  });
+  assert.equal(getRes.status, 200);
+  const data = await getRes.json();
+  assert.equal(data.storage, 'cloudflare-d1-r2');
+  assert.equal(data.pg.staff.length, 1);
+  assert.equal(data.checkins.length, 1);
+  assert.ok(data.checkins[0].linkAnh.startsWith('https://dmx275.pages.dev/api/images/checkins/2026-12/sample.jpg?exp='));
+
+  // 4. Signed URL serves check-in image straight from R2 without cookie
+  const imgRes = await imagesApi.onRequestGet({
+    request: new Request(data.checkins[0].linkAnh),
+    env,
+    params: { key: ['checkins', '2026-12', 'sample.jpg'] },
+  });
+  assert.equal(imgRes.status, 200);
+  assert.equal(imgRes.headers.get('X-Content-Type-Options'), 'nosniff');
+
+  // 5. Signed URL helper refuses posts/ keys and tampered signatures fail verification
+  assert.equal(await signCheckinImageUrl('https://dmx275.pages.dev', 'posts/1/secret.jpg', env), '');
+  assert.equal(await verifyCheckinImageSignature('posts/1/secret.jpg', '9999999999', 'a'.repeat(64), env), false);
 });
