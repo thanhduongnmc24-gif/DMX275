@@ -1,10 +1,10 @@
 import { jsonResponse, requireManagerOrAdmin } from '../../_lib/auth.js';
-import { parseDirectCoords } from '../../_lib/area-map.js';
+import { haversineMeters, parseDirectCoords } from '../../_lib/area-map.js';
 
 /**
  * GET /api/map/geocode?q=<địa chỉ hoặc tọa độ>
  * - CHỈ Admin hoặc Quản trị viên (manager).
- * - Hỗ trợ nhập tọa độ/link Google Maps trực tiếp hoặc tìm địa chỉ qua Nominatim OSM (Việt Nam).
+ * - Hỗ trợ nhập tọa độ/link Google Maps trực tiếp hoặc tìm song song ArcGIS World Geocoder + Nominatim (Việt Nam).
  */
 export async function onRequestGet(context) {
   const { request, env } = context;
@@ -32,38 +32,71 @@ export async function onRequestGet(context) {
   }
 
   const queryText = q.toLowerCase().includes('việt nam') || q.toLowerCase().includes('vietnam') ? q : `${q}, Việt Nam`;
-  const nomUrl = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&countrycodes=vn&limit=6&q=${encodeURIComponent(queryText)}`;
 
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 9000);
-    const res = await fetch(nomUrl, {
-      headers: {
-        'User-Agent': 'DMX275-Portal/1.0 (https://dmx275.pages.dev)',
-        'Accept-Language': 'vi,en;q=0.8',
-      },
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
-
-    if (!res.ok) {
-      return jsonResponse({ error: 'Dịch vụ tìm địa chỉ tạm thời bận, thử lại sau vài giây.' }, 502);
+  const arcPromise = (async () => {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 7000);
+      const arcUrl = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?f=json&SingleLine=${encodeURIComponent(queryText)}&countryCode=VNM&maxLocations=6&outFields=PlaceName,Place_addr`;
+      const res = await fetch(arcUrl, {
+        headers: { 'User-Agent': 'DMX275-Portal/1.0' },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) return [];
+      const json = await res.json().catch(() => null);
+      return (Array.isArray(json?.candidates) ? json.candidates : [])
+        .map((c) => {
+          const lat = Number(c?.location?.y);
+          const lng = Number(c?.location?.x);
+          if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+          const displayName = String(c.address || c.attributes?.Place_addr || '').trim();
+          const shortName = String(c.attributes?.PlaceName || displayName.split(',')[0] || q).trim();
+          return { short_name: shortName, display_name: displayName || shortName, lat, lng };
+        })
+        .filter(Boolean);
+    } catch {
+      return [];
     }
+  })();
 
-    const raw = await res.json().catch(() => []);
-    const results = (Array.isArray(raw) ? raw : [])
-      .map((item) => {
-        const lat = Number(item.lat);
-        const lng = Number(item.lon);
-        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-        const displayName = String(item.display_name || '').trim();
-        const shortName = String(item.name || displayName.split(',')[0] || q).trim();
-        return { short_name: shortName, display_name: displayName, lat, lng };
-      })
-      .filter(Boolean);
+  const nomPromise = (async () => {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 7000);
+      const nomUrl = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&countrycodes=vn&limit=5&q=${encodeURIComponent(queryText)}`;
+      const res = await fetch(nomUrl, {
+        headers: {
+          'User-Agent': 'DMX275-Portal/1.0 (https://dmx275.pages.dev)',
+          'Accept-Language': 'vi,en;q=0.8',
+        },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) return [];
+      const raw = await res.json().catch(() => []);
+      return (Array.isArray(raw) ? raw : [])
+        .map((item) => {
+          const lat = Number(item.lat);
+          const lng = Number(item.lon);
+          if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+          const displayName = String(item.display_name || '').trim();
+          const shortName = String(item.name || displayName.split(',')[0] || q).trim();
+          return { short_name: shortName, display_name: displayName, lat, lng };
+        })
+        .filter(Boolean);
+    } catch {
+      return [];
+    }
+  })();
 
-    return jsonResponse({ results });
-  } catch {
-    return jsonResponse({ error: 'Không kết nối được dịch vụ tìm địa chỉ. Bạn có thể dán tọa độ (vd: 15.1214, 108.7922).' }, 504);
+  const [arcRes, nomRes] = await Promise.all([arcPromise, nomPromise]);
+  const combined = [];
+  for (const item of [...arcRes, ...nomRes]) {
+    const dup = combined.some((x) => haversineMeters(x.lat, x.lng, item.lat, item.lng) < 40);
+    if (!dup) combined.push(item);
+    if (combined.length >= 8) break;
   }
+
+  return jsonResponse({ results: combined });
 }

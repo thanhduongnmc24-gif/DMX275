@@ -7,16 +7,18 @@ import {
   getGooglePlacesApiKey,
   loadMapWorkspaceState,
   mergeAndDedupePlaces,
+  queryArcGisPlaces,
   queryGooglePlaces,
   queryOverpassOsm,
+  queryPhotonOsm,
   saveMapWorkspaceState,
 } from '../../_lib/area-map.js';
 
 /**
  * POST /api/map/scan
  * - CHỈ Admin hoặc Quản trị viên (manager). Chặn tuyệt đối Nhân viên & Khách (HTTP 403).
- * - Quét 1 hoặc nhiều siêu thị (tối đa 5 tâm) qua OpenStreetMap Overpass (+ Google Places nếu có API key).
- * - Phân loại chuẩn VN (Đối thủ, ĐMX/TGDĐ, Trường học, Chợ, Khác), lọc loại trừ đối thủ, tối ưu tuyến phát tờ rơi và lưu D1.
+ * - Quét song song đa nguồn miễn phí: ArcGIS World Places + OpenStreetMap Photon + Overpass OSM (+ Google Places nếu có API key).
+ * - Tự động giữ tổng subrequests an toàn dưới hạn mức Cloudflare Workers kể cả khi quét 5 siêu thị cùng lúc.
  */
 export async function onRequestPost(context) {
   const { request, env } = context;
@@ -60,35 +62,52 @@ export async function onRequestPost(context) {
   const excludedPlaces = Array.isArray(body?.excluded_places) ? body.excluded_places : current.excluded_places;
 
   const googleKey = body?.use_google === false ? '' : await getGooglePlacesApiKey(env);
+  const compactMode = centers.length > 2;
+  const runOverpass = centers.length <= 2;
 
   const rawItems = [];
   const sources = new Set();
   const warnings = [];
 
-  // Quét tuần tự nhẹ nhàng nếu nhiều tâm để tránh chạm rate-limit Overpass
-  let osmSuccessCount = 0;
-  let ggSuccessCount = 0;
+  let anySuccess = false;
 
-  for (const c of centers) {
-    const [osmRes, ggRes] = await Promise.all([
-      queryOverpassOsm(c, radius, excludeKeywords),
-      googleKey ? queryGooglePlaces(c, radius, googleKey, excludeKeywords) : Promise.resolve({ items: [], ok: false }),
-    ]);
+  // Quét song song tất cả các tâm siêu thị
+  await Promise.all(
+    centers.map(async (c) => {
+      const [arcRes, photonRes, osmRes, ggRes] = await Promise.all([
+        queryArcGisPlaces(c, radius, excludeKeywords, fetch, compactMode),
+        queryPhotonOsm(c, radius, excludeKeywords),
+        runOverpass ? queryOverpassOsm(c, radius, excludeKeywords) : Promise.resolve({ items: [], ok: false }),
+        googleKey && centers.length <= 2
+          ? queryGooglePlaces(c, radius, googleKey, excludeKeywords)
+          : Promise.resolve({ items: [], ok: false }),
+      ]);
 
-    if (osmRes.ok) {
-      osmSuccessCount += 1;
-      sources.add('OpenStreetMap');
-      rawItems.push(...osmRes.items);
-    }
-    if (ggRes.ok) {
-      ggSuccessCount += 1;
-      sources.add('Google Places');
-      rawItems.push(...ggRes.items);
-    }
-  }
+      if (arcRes.ok) {
+        anySuccess = true;
+        sources.add('ArcGIS Places');
+        rawItems.push(...arcRes.items);
+      }
+      if (photonRes.ok) {
+        anySuccess = true;
+        sources.add('OpenStreetMap');
+        rawItems.push(...photonRes.items);
+      }
+      if (osmRes.ok) {
+        anySuccess = true;
+        sources.add('OpenStreetMap');
+        rawItems.push(...osmRes.items);
+      }
+      if (ggRes.ok) {
+        anySuccess = true;
+        sources.add('Google Places');
+        rawItems.push(...ggRes.items);
+      }
+    })
+  );
 
-  if (osmSuccessCount === 0 && ggSuccessCount === 0) {
-    warnings.push('Máy chủ bản đồ OpenStreetMap đang quá tải hoặc không phản hồi. Hãy thử quét lại sau vài giây.');
+  if (!anySuccess) {
+    warnings.push('Các máy chủ bản đồ tạm thời không phản hồi. Hãy thử quét lại sau vài giây.');
   }
 
   const places = mergeAndDedupePlaces(rawItems, centers, radius, excludeKeywords, excludedPlaces);

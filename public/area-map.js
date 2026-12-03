@@ -30,7 +30,7 @@
     detailSearch: '',
     hasGoogleKey: false,
     workspace: {
-      center: { lat: 15.1214, lng: 108.7922, ten: 'ĐMX 275 Quang Trung (Quảng Ngãi)' },
+      center: { lat: 15.126256, lng: 108.80275, ten: 'ĐMX 275 Quang Trung (Quảng Ngãi)' },
       radius: 2000,
       saved_stores: [],
       selected_store_ids: [],
@@ -90,7 +90,7 @@
     if (ws.center && Number.isFinite(Number(ws.center.lat)) && Number.isFinite(Number(ws.center.lng))) {
       return [ws.center];
     }
-    return [{ lat: 15.1214, lng: 108.7922, ten: 'ĐMX 275 Quang Trung' }];
+    return [{ lat: 15.126256, lng: 108.80275, ten: 'ĐMX 275 Quang Trung' }];
   }
 
   /* ==========================================================================
@@ -137,7 +137,7 @@
     const container = $('am-map-canvas');
     if (!container) return;
 
-    const c = amState.workspace.center || { lat: 15.1214, lng: 108.7922 };
+    const c = amState.workspace.center || { lat: 15.126256, lng: 108.80275 };
     map = L.map(container, {
       center: [Number(c.lat), Number(c.lng)],
       zoom: 14,

@@ -2,8 +2,8 @@
 // & Tối ưu Tuyến Phát Tờ Rơi (TSP + 2-opt + OSRM Turn-by-Turn) cho DMX275.
 
 export const DEFAULT_CENTER = {
-  lat: 15.1214,
-  lng: 108.7922,
+  lat: 15.126256,
+  lng: 108.80275,
   ten: 'ĐMX 275 Quang Trung (Quảng Ngãi)',
 };
 
@@ -73,7 +73,7 @@ const COMPETITOR_KEYWORDS = [
 ];
 
 const SCHOOL_KEYWORDS = [
-  'truong ', 'tieu hoc', 'thcs', 'thpt', 'mam non', 'mau giao', 'nha tre',
+  'tieu hoc', 'thcs', 'thpt', 'mam non', 'mau giao', 'nha tre',
   'dai hoc', 'cao dang', 'trung cap', 'hoc vien', 'school', 'kindergarten',
   'university', 'college', 'academy', 'anh ngu', 'ngoai ngu',
 ];
@@ -186,8 +186,9 @@ export function classifyPlace(
     return 'doi_thu';
   }
 
-  // 4. Nhận diện TRƯỜNG HỌC (đặt trước Khác để không bao giờ bị từ khóa ăn uống bắt nhầm)
-  if (SCHOOL_KEYWORDS.some((k) => t.includes(k)) || (strictOsmTag && hintCategory === 'truong_hoc')) {
+  // 4. Nhận diện TRƯỜNG HỌC (đặt trước Khác; giữ dấu "trường" để không nhầm tên đường "Trương Quang Trọng")
+  const hasAccentedTruong = hasWholeWord(tenGoc, 'trường');
+  if (hasAccentedTruong || SCHOOL_KEYWORDS.some((k) => t.includes(k)) || (strictOsmTag && hintCategory === 'truong_hoc')) {
     return 'truong_hoc';
   }
 
@@ -259,8 +260,9 @@ export function mergeAndDedupePlaces(
   if (!validCenters.length) return [];
 
   const sourcePriority = (src) => {
-    if (src === 'Google') return 3;
-    if (src === 'Apple') return 2;
+    if (src === 'Google') return 4;
+    if (src === 'Apple') return 3;
+    if (src === 'OSM') return 2;
     return 1;
   };
 
@@ -708,13 +710,183 @@ export async function computeOptimalRouteWithOsrm(
 }
 
 /* ============================================================================
- * TRUY VẤN NGUỒN DỮ LIỆU (OPENSTREETMAP OVERPASS + GOOGLE PLACES TÙY CHỌN)
+ * TRUY VẤN NGUỒN DỮ LIỆU (ARCGIS WORLD PLACES + PHOTON OSM + OVERPASS + GOOGLE)
  * ============================================================================ */
+
+function buildGeoBounds(center, radiusMeters) {
+  const lat = Number(center.lat);
+  const lng = Number(center.lng);
+  const r = Math.round(Math.max(100, Math.min(15000, Number(radiusMeters || 2000))));
+  const dLat = r / 111320;
+  const cosLat = Math.max(0.15, Math.cos((lat * Math.PI) / 180));
+  const dLng = r / (111320 * cosLat);
+  return {
+    r,
+    lat,
+    lng,
+    south: (lat - dLat).toFixed(6),
+    north: (lat + dLat).toFixed(6),
+    west: (lng - dLng).toFixed(6),
+    east: (lng + dLng).toFixed(6),
+  };
+}
+
+/**
+ * Nguồn chính cực nhanh & ổn định (miễn phí, không cần API key, không bị lỗi 502 như Overpass).
+ */
+export async function queryArcGisPlaces(
+  center,
+  radiusMeters,
+  excludeKeywords = DEFAULT_EXCLUDE_KEYWORDS,
+  fetchImpl = fetch,
+  compact = false
+) {
+  const b = buildGeoBounds(center, radiusMeters);
+  const extent = `${b.west},${b.south},${b.east},${b.north}`;
+
+  const queries = compact
+    ? [
+        { cat: 'Consumer Electronics Store', hint: 'doi_thu', strict: true },
+        { cat: 'Furniture Store,Repair Services', hint: null, strict: false },
+        { cat: 'School,College', hint: 'truong_hoc', strict: false },
+        { cat: 'Market,Restaurant,Coffee Shop,Clothing Store,Pharmacy,Grocery,Shopping Center', hint: 'khac', strict: false },
+      ]
+    : [
+        { cat: 'Consumer Electronics Store', hint: 'doi_thu', strict: true },
+        { cat: 'Furniture Store', hint: null, strict: false },
+        { cat: 'Repair Services', hint: null, strict: false },
+        { cat: 'School,College', hint: 'truong_hoc', strict: false },
+        { cat: 'Market', hint: 'cho', strict: false },
+        { cat: 'Restaurant,Coffee Shop,Clothing Store,Pharmacy,Grocery,Shopping Center', hint: 'khac', strict: false },
+      ];
+
+  const items = [];
+  let anyOk = false;
+
+  await Promise.all(
+    queries.map(async (q) => {
+      const url = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?f=json&category=${encodeURIComponent(q.cat)}&location=${b.lng.toFixed(6)},${b.lat.toFixed(6)}&searchExtent=${extent}&maxLocations=50&outFields=PlaceName,Place_addr,Type`;
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 8500);
+        const res = await fetchImpl(url, {
+          headers: { 'User-Agent': 'DMX275-Portal/1.0' },
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+        if (!res.ok) return;
+        const json = await res.json().catch(() => null);
+        if (!Array.isArray(json?.candidates)) return;
+        anyOk = true;
+        for (const c of json.candidates) {
+          const ten = String(c?.attributes?.PlaceName || c?.address || '').trim();
+          const diaChi = String(c?.attributes?.Place_addr || '').trim();
+          const la = Number(c?.location?.y);
+          const lo = Number(c?.location?.x);
+          if (!ten || !Number.isFinite(la) || !Number.isFinite(lo)) continue;
+          const kc = haversineMeters(b.lat, b.lng, la, lo);
+          if (kc > b.r) continue;
+          const loai = classifyPlace(ten, diaChi, q.hint, q.strict, excludeKeywords);
+          if (!loai) continue;
+          items.push({
+            id: `arc_${Math.round(la * 100000)}_${Math.round(lo * 100000)}_${normalizeVi(ten).slice(0, 14).replace(/\s+/g, '_')}`,
+            ten,
+            dia_chi: diaChi,
+            loai,
+            lat: la,
+            lng: lo,
+            khoang_cach_m: Math.round(kc),
+            nguon: 'ArcGIS',
+          });
+        }
+      } catch {
+        // Bỏ qua từng nhóm lỗi cục bộ
+      }
+    })
+  );
+
+  return { items, ok: anyOk };
+}
+
+/**
+ * Nguồn bổ sung từ chỉ mục OpenStreetMap Photon (rất nhanh ~300ms, vẫn chạy tốt kể cả khi Overpass 502).
+ */
+export async function queryPhotonOsm(
+  center,
+  radiusMeters,
+  excludeKeywords = DEFAULT_EXCLUDE_KEYWORDS,
+  fetchImpl = fetch
+) {
+  const b = buildGeoBounds(center, radiusMeters);
+  const bbox = `${b.west},${b.south},${b.east},${b.north}`;
+  const keywords = [
+    { kw: 'Chợ', hint: 'cho' },
+    { kw: 'Trường', hint: 'truong_hoc' },
+    { kw: 'Điện máy', hint: null },
+  ];
+
+  const items = [];
+  let anyOk = false;
+
+  await Promise.all(
+    keywords.map(async ({ kw, hint }) => {
+      const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(kw)}&lat=${b.lat.toFixed(6)}&lon=${b.lng.toFixed(6)}&bbox=${bbox}&limit=30`;
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 6000);
+        const res = await fetchImpl(url, {
+          headers: { 'User-Agent': 'DMX275-Portal/1.0' },
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+        if (!res.ok) return;
+        const json = await res.json().catch(() => null);
+        if (!Array.isArray(json?.features)) return;
+        anyOk = true;
+        for (const f of json.features) {
+          const props = f?.properties || {};
+          const coords = f?.geometry?.coordinates;
+          const ten = String(props.name || '').trim();
+          if (!ten || !Array.isArray(coords) || coords.length < 2) continue;
+          const lo = Number(coords[0]);
+          const la = Number(coords[1]);
+          if (!Number.isFinite(la) || !Number.isFinite(lo)) continue;
+          const kc = haversineMeters(b.lat, b.lng, la, lo);
+          if (kc > b.r) continue;
+          const osmKey = String(props.osm_key || '').toLowerCase();
+          const osmVal = String(props.osm_value || '').toLowerCase();
+          const strictTag =
+            (osmKey === 'amenity' && ['school', 'kindergarten', 'college', 'university', 'marketplace'].includes(osmVal)) ||
+            (osmKey === 'shop' && ['electronics', 'appliance', 'electrical', 'mobile_phone', 'computer'].includes(osmVal));
+          const diaChi = [props.housenumber, props.street, props.district || props.city]
+            .map((x) => String(x || '').trim())
+            .filter(Boolean)
+            .join(', ');
+          const loai = classifyPlace(ten, diaChi, hint, strictTag, excludeKeywords);
+          if (!loai) continue;
+          items.push({
+            id: `osm_${props.osm_type || 'p'}_${props.osm_id || Math.round(la * 100000)}`,
+            ten,
+            dia_chi: diaChi,
+            loai,
+            lat: la,
+            lng: lo,
+            khoang_cach_m: Math.round(kc),
+            nguon: 'OSM',
+          });
+        }
+      } catch {
+        // Bỏ qua lỗi từng từ khóa
+      }
+    })
+  );
+
+  return { items, ok: anyOk };
+}
 
 const OVERPASS_MIRRORS = [
   'https://overpass-api.de/api/interpreter',
-  'https://overpass.kumi.systems/api/interpreter',
-  'https://overpass.private.coffee/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
 ];
 
 export async function queryOverpassOsm(
@@ -723,15 +895,14 @@ export async function queryOverpassOsm(
   excludeKeywords = DEFAULT_EXCLUDE_KEYWORDS,
   fetchImpl = fetch
 ) {
-  const r = Math.round(Math.max(100, Math.min(15000, Number(radiusMeters || 2000))));
-  const lat = Number(center.lat).toFixed(6);
-  const lng = Number(center.lng).toFixed(6);
+  const b = buildGeoBounds(center, radiusMeters);
+  const r = b.r;
 
-  const query = `[out:json][timeout:16];
+  const query = `[out:json][timeout:10][bbox:${b.south},${b.west},${b.north},${b.east}];
 (
-  nwr(around:${r},${lat},${lng})["amenity"~"^(school|kindergarten|college|university|marketplace|restaurant|cafe|fast_food|pharmacy|veterinary)$"];
-  nwr(around:${r},${lat},${lng})["shop"~"^(electronics|appliance|electrical|houseware|hifi|computer|mobile_phone|marketplace|clothes|fashion|pet|convenience|supermarket|bakery|beauty|hairdresser|shoes|cosmetics)$"];
-  nwr(around:${r},${lat},${lng})["name"~"^(Chợ|Trường|Điện [Mm]áy|Điện [Ll]ạnh|Điện [Tt]hoại|Máy [Ll]ạnh|Thế [Gg]iới [Dd]i [Đđ]ộng|TopZone|Gia [Dd]ụng|Siêu [Tt]hị Điện)",i];
+  nwr["amenity"~"^(school|kindergarten|college|university|marketplace|restaurant|cafe|fast_food|pharmacy|veterinary)$"];
+  nwr["shop"~"^(electronics|appliance|electrical|houseware|hifi|computer|mobile_phone|marketplace|clothes|fashion|pet|convenience|supermarket|bakery|beauty|hairdresser|shoes|cosmetics)$"];
+  nwr["name"~"^(Chợ|Trường|Điện [Mm]áy|Điện [Ll]ạnh|Điện [Tt]hoại|Máy [Ll]ạnh|Thế [Gg]iới [Dd]i [Đđ]ộng|TopZone|Gia [Dd]ụng|Siêu [Tt]hị Điện)",i];
 );
 out center tags 420;`;
 
@@ -739,12 +910,12 @@ out center tags 420;`;
   for (const endpoint of OVERPASS_MIRRORS) {
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 14000);
+      const timer = setTimeout(() => controller.abort(), 6500);
       const res = await fetchImpl(endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-          'User-Agent': 'DMX275-Portal/1.0',
+          'User-Agent': 'DMX275-Portal/1.0 (https://dmx275.pages.dev)',
         },
         body: `data=${encodeURIComponent(query)}`,
         signal: controller.signal,

@@ -39,6 +39,8 @@ import {
   formatOsrmInstructions,
   mergeAndDedupePlaces,
   parseDirectCoords,
+  queryArcGisPlaces,
+  queryPhotonOsm,
   selectOptimalFlyerStops,
 } from '../functions/_lib/area-map.js';
 
@@ -795,6 +797,8 @@ test('Area Map Engine: Vietnam POI classification, deduplication, competitor exc
   assert.equal(classifyPlace('Trường Tiểu học Chánh Lộ'), 'truong_hoc');
   assert.equal(classifyPlace('Trường Đại học Phạm Văn Đồng'), 'truong_hoc');
   assert.equal(classifyPlace('Trường THPT Trần Quốc Tuấn'), 'truong_hoc');
+  assert.equal(classifyPlace('Trương Mầm Non 2/9'), 'truong_hoc');
+  assert.equal(classifyPlace('Trương Quang Trọng'), null); // Tên đường/nhân vật KHÔNG nhầm thành Trường học!
   assert.equal(classifyPlace('UBND Phường Chánh Lộ'), null);
   assert.equal(classifyPlace('ATM Vietcombank'), null);
 
@@ -845,4 +849,66 @@ test('Area Map Engine: Vietnam POI classification, deduplication, competitor exc
   assert.equal(instructions[0].hanh_dong, '🚩 Xuất phát');
   assert.ok(instructions.some((s) => s.hanh_dong === '⬅️ Rẽ trái' && s.noi_dung.includes('Lê Lợi')));
   assert.ok(instructions.some((s) => s.la_diem_dung && s.hanh_dong === '📍 Điểm #1'));
+});
+
+test('Area Map Multi-Source: ArcGIS World Places & Photon OSM parse Vietnamese POIs cleanly', async () => {
+  const center = { lat: 15.126256, lng: 108.80275 };
+  const fakeFetch = async (url) => {
+    if (String(url).includes('geocode.arcgis.com')) {
+      const cat = new URL(url).searchParams.get('category') || '';
+      if (cat.includes('Consumer Electronics')) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              { attributes: { PlaceName: 'Tiệm Điện Tử Trọng Dân', Place_addr: 'Quang Trung' }, location: { x: 108.8032, y: 15.1268 } },
+              { attributes: { PlaceName: 'Tiệm Điện Cơ Minh', Place_addr: 'Quang Trung' }, location: { x: 108.8035, y: 15.1270 } },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (cat.includes('Market')) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              { attributes: { PlaceName: 'Chợ Nghĩa Lộ', Place_addr: 'Quảng Ngãi' }, location: { x: 108.801, y: 15.124 } },
+              { attributes: { PlaceName: 'Đại Lý Gạo Hồng Liên', Place_addr: 'Quảng Ngãi' }, location: { x: 108.802, y: 15.125 } },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ candidates: [] }), { status: 200 });
+    }
+    if (String(url).includes('photon.komoot.io')) {
+      return new Response(
+        JSON.stringify({
+          features: [
+            {
+              properties: { name: 'Chợ Quảng Ngãi', osm_id: 101, osm_key: 'amenity', osm_value: 'marketplace', street: 'Nguyễn Nghiêm' },
+              geometry: { coordinates: [108.805, 15.128] },
+            },
+            {
+              properties: { name: 'Trương Quang Trọng', osm_id: 102, osm_key: 'highway', osm_value: 'residential' },
+              geometry: { coordinates: [108.804, 15.127] },
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
+    return new Response('', { status: 502 });
+  };
+
+  const arc = await queryArcGisPlaces(center, 2000, ['điện cơ'], fakeFetch);
+  assert.equal(arc.ok, true);
+  assert.ok(arc.items.some((x) => x.ten === 'Tiệm Điện Tử Trọng Dân' && x.loai === 'doi_thu'));
+  assert.equal(arc.items.some((x) => x.ten.includes('Điện Cơ')), false);
+  assert.ok(arc.items.some((x) => x.ten === 'Chợ Nghĩa Lộ' && x.loai === 'cho'));
+  assert.equal(arc.items.some((x) => x.ten.includes('Đại Lý Gạo')), false);
+
+  const photon = await queryPhotonOsm(center, 2000, ['điện cơ'], fakeFetch);
+  assert.equal(photon.ok, true);
+  assert.ok(photon.items.some((x) => x.ten === 'Chợ Quảng Ngãi' && x.loai === 'cho'));
+  assert.equal(photon.items.some((x) => x.ten === 'Trương Quang Trọng'), false);
 });
