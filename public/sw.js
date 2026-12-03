@@ -1,10 +1,13 @@
-const CACHE_NAME = 'dmx275-pwa-v21';
+const CACHE_NAME = 'dmx275-pwa-v22';
 const APP_SHELL = [
   '/',
   '/index.html',
   '/styles.css',
+  '/vendor/leaflet.css',
+  '/vendor/leaflet.js',
   '/app.js',
   '/portal-ops.js',
+  '/area-map.js',
   '/manifest.json',
   '/icon-192.png',
   '/icon-512.png',
@@ -30,7 +33,7 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   const url = new URL(req.url);
 
-  if (req.method !== 'GET' || url.pathname.startsWith('/api/')) {
+  if (req.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) {
     return;
   }
 

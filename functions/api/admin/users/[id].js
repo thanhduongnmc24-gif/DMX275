@@ -46,7 +46,7 @@ export async function onRequestPatch(context) {
       : existing.display_name;
 
   const desiredRole =
-    body.role === 'admin' || body.role === 'user' || body.role === 'guest'
+    body.role === 'admin' || body.role === 'manager' || body.role === 'user' || body.role === 'guest'
       ? body.role
       : currentRole;
 

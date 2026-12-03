@@ -1,4 +1,4 @@
-import { jsonResponse, requireStaffCanPost } from '../../_lib/auth.js';
+import { jsonResponse, requireAdmin, requireStaffCanPost } from '../../_lib/auth.js';
 import { ensurePGAndCheckinTables, getPGTwoWeeksData } from '../../_lib/pg-schedule.js';
 
 /**
@@ -78,10 +78,11 @@ export async function onRequestPost(context) {
 
 /**
  * DELETE /api/pg/staff?id=<id>
+ * - Chỉ Admin mới được xóa tên nhân sự PG (Quản trị viên & Nhân viên không được xóa).
  */
 export async function onRequestDelete(context) {
   const { request, env } = context;
-  const auth = await requireStaffCanPost(request, env);
+  const auth = await requireAdmin(request, env);
   if (auth.error) return auth.error;
 
   await ensurePGAndCheckinTables(env);

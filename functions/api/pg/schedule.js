@@ -18,11 +18,16 @@ export async function onRequestGet(context) {
 
   await ensurePGAndCheckinTables(env);
 
-  const canManage = auth.user.role === 'admin' || (auth.user.role === 'user' && auth.user.can_post === 1);
+  const canManage =
+    auth.user.role === 'admin' ||
+    auth.user.role === 'manager' ||
+    (auth.user.role === 'user' && auth.user.can_post === 1);
+  const canDelete = auth.user.role === 'admin';
   const payload = await getPGTwoWeeksData(env);
   return jsonResponse({
     ...payload,
     can_manage_staff: canManage,
+    can_delete_staff: canDelete,
   });
 }
 

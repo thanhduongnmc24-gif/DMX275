@@ -14,6 +14,7 @@
   <link rel="apple-touch-icon" href="/icon-192.png" />
 
   <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/vendor/leaflet.css" />
   <script>
     (function () {
       try {
@@ -37,7 +38,7 @@
       </div>
       <div class="login-body">
         <h1>Đăng nhập</h1>
-        <p class="subtitle">Sử dụng tài khoản Admin, Nhân viên hoặc Khách (PG) được cấp để truy cập.</p>
+        <p class="subtitle">Sử dụng tài khoản Admin, Quản trị viên, Nhân viên hoặc Khách (PG) được cấp để truy cập.</p>
         <form id="login-form">
           <div class="field">
             <label for="login-username">Tên đăng nhập</label>
@@ -126,6 +127,13 @@
             <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/>
           </svg>
           <span>Check-in tờ rơi</span>
+        </button>
+
+        <button class="drawer-item hidden" data-nav="area-map" id="nav-area-map">
+          <svg class="drawer-icon" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M20.5 3l-.16.03L15 5.1 9 3 3.36 4.9c-.21.07-.36.25-.36.48V20.5c0 .28.22.5.5.5l.16-.03L9 18.9l6 2.1 5.64-1.9c.21-.07.36-.25.36-.48V3.5c0-.28-.22-.5-.5-.5zM15 19l-6-2.11V5l6 2.11V19z"/>
+          </svg>
+          <span>Bản đồ khu vực</span>
         </button>
 
         <button class="drawer-item" data-nav="settings" id="nav-settings">
@@ -652,6 +660,155 @@
         </div>
       </section>
 
+      <!-- View: Bản đồ khu vực & Quét đối thủ (CHỈ Admin & Quản trị viên) -->
+      <section id="view-area-map" class="view-section hidden">
+        <div class="admin-card am-controls-card">
+          <div class="admin-card-head">
+            <div>
+              <h3>🗺️ Bản đồ Khu vực &amp; Quét Đối thủ</h3>
+              <p class="muted" id="am-header-meta">Chỉ Admin &amp; Quản trị viên được xem. Quét Đối thủ, ĐMX/TGDĐ, Trường học, Chợ &amp; tối ưu tuyến phát tờ rơi.</p>
+            </div>
+            <div class="admin-head-btns">
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-am-exclusions">🚫 Loại trừ (<span id="am-ex-count">1</span>)</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-am-ggkey">🔑 Key GG</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-am-reload">🔄</button>
+            </div>
+          </div>
+
+          <div class="am-search-row">
+            <input id="am-search-input" type="search" placeholder="Tìm địa chỉ, tên siêu thị, hoặc dán tọa độ / link Google Maps..." />
+            <button type="button" class="btn btn-primary btn-sm" id="btn-am-search">Tìm</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-am-gps" title="Định vị vị trí hiện tại">📍 GPS</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-am-save-store" title="Lưu tâm hiện tại thành siêu thị">＋ Lưu ST</button>
+          </div>
+          <div id="am-search-results" class="am-search-results hidden"></div>
+
+          <div class="am-stores-wrap">
+            <div class="am-stores-head">
+              <span class="muted">🏪 Siêu thị đã lưu (chạm để bật/tắt quét nhiều siêu thị cùng lúc, tối đa 5):</span>
+              <span id="am-selected-hint" class="am-selected-hint"></span>
+            </div>
+            <div id="am-stores-list" class="am-stores-list"></div>
+          </div>
+
+          <div class="am-scan-row">
+            <div class="am-radius-group">
+              <label for="am-radius-input">Bán kính (m):</label>
+              <input id="am-radius-input" type="number" min="100" max="15000" step="100" value="2000" />
+              <div class="ops-chip-wrap am-radius-chips" id="am-radius-chips">
+                <button type="button" class="ops-chip" data-radius="500">500m</button>
+                <button type="button" class="ops-chip" data-radius="1000">1km</button>
+                <button type="button" class="ops-chip active" data-radius="2000">2km</button>
+                <button type="button" class="ops-chip" data-radius="3000">3km</button>
+                <button type="button" class="ops-chip" data-radius="5000">5km</button>
+              </div>
+            </div>
+            <button type="button" class="btn btn-primary am-scan-btn" id="btn-am-scan">
+              🔍 Quét khu vực
+            </button>
+          </div>
+
+          <div id="am-status-bar" class="ops-pill neutral">Chọn vị trí siêu thị và bấm “🔍 Quét khu vực” để quét Đối thủ, Trường học, Chợ...</div>
+        </div>
+
+        <!-- Khối Bản đồ tương tác -->
+        <div class="admin-card am-map-card" id="am-map-card">
+          <div class="am-map-toolbar">
+            <div class="ops-seg-mini" id="am-basemap-switch">
+              <button type="button" class="ops-seg-btn active" data-basemap="gg-road">GG Bản đồ</button>
+              <button type="button" class="ops-seg-btn" data-basemap="gg-sat">GG Vệ tinh</button>
+              <button type="button" class="ops-seg-btn" data-basemap="osm">OSM</button>
+            </div>
+            <div class="am-map-actions">
+              <button type="button" class="btn btn-ghost btn-sm am-toggle-btn active" id="btn-am-toggle-route">🛣️ Tuyến: Bật</button>
+              <button type="button" class="btn btn-ghost btn-sm am-toggle-btn" id="btn-am-toggle-status">📍 Trạng thái phát</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-am-expand" title="Phóng to / Thu nhỏ bản đồ">⛶ Mở rộng</button>
+            </div>
+          </div>
+
+          <div id="am-map-canvas" class="am-map-canvas"></div>
+
+          <div class="am-map-footer">
+            <div class="am-legend">
+              <span><i class="am-dot" style="background:#DC2626"></i>Đối thủ</span>
+              <span><i class="am-dot" style="background:#0D9488"></i>ĐMX/TGDĐ</span>
+              <span><i class="am-dot" style="background:#2563EB"></i>Trường học</span>
+              <span><i class="am-dot" style="background:#D97706"></i>Chợ</span>
+              <span><i class="am-dot" style="background:#7C3AED"></i>Khác</span>
+            </div>
+            <span class="muted am-hint-text" id="am-map-hint">Chạm vào bản đồ để đặt tâm quét mới • Chạm vào ghim để xem chi tiết</span>
+          </div>
+        </div>
+
+        <!-- 6 Thẻ KPI Tổng Hợp (Chạm mở danh sách chi tiết) -->
+        <div class="am-kpi-grid" id="am-kpi-grid">
+          <button type="button" class="am-kpi-card" data-cat="all" style="--kpi-color:#1659e8">
+            <span class="am-kpi-label">Tất cả</span>
+            <strong class="am-kpi-val" id="am-cnt-all">0</strong>
+            <span class="am-kpi-sub">Xem tất cả ↗</span>
+          </button>
+          <button type="button" class="am-kpi-card" data-cat="doi_thu" style="--kpi-color:#DC2626">
+            <span class="am-kpi-label">Đối thủ</span>
+            <strong class="am-kpi-val" id="am-cnt-doi_thu">0</strong>
+            <span class="am-kpi-sub">Điện máy/GD ↗</span>
+          </button>
+          <button type="button" class="am-kpi-card" data-cat="he_thong_mwg" style="--kpi-color:#0D9488">
+            <span class="am-kpi-label">ĐMX / TGDĐ</span>
+            <strong class="am-kpi-val" id="am-cnt-he_thong_mwg">0</strong>
+            <span class="am-kpi-sub">Hệ thống ↗</span>
+          </button>
+          <button type="button" class="am-kpi-card" data-cat="truong_hoc" style="--kpi-color:#2563EB">
+            <span class="am-kpi-label">Trường học</span>
+            <strong class="am-kpi-val" id="am-cnt-truong_hoc">0</strong>
+            <span class="am-kpi-sub">Điểm nóng ↗</span>
+          </button>
+          <button type="button" class="am-kpi-card" data-cat="cho" style="--kpi-color:#D97706">
+            <span class="am-kpi-label">Chợ</span>
+            <strong class="am-kpi-val" id="am-cnt-cho">0</strong>
+            <span class="am-kpi-sub">Điểm nóng ↗</span>
+          </button>
+          <button type="button" class="am-kpi-card" data-cat="khac" style="--kpi-color:#7C3AED">
+            <span class="am-kpi-label">Khác</span>
+            <strong class="am-kpi-val" id="am-cnt-khac">0</strong>
+            <span class="am-kpi-sub">Ăn uống/Shop ↗</span>
+          </button>
+        </div>
+
+        <!-- Khối Trạng thái Phát tờ rơi (Check-in thực tế từ D1) -->
+        <div id="am-status-panel" class="admin-card hidden">
+          <div class="admin-card-head">
+            <div>
+              <h3>📍 Trạng thái Phát tờ rơi thực tế (Check-in GPS)</h3>
+              <p class="muted" id="am-status-summary">Hiển thị các điểm nhân sự đã check-in có tọa độ GPS trên bản đồ.</p>
+            </div>
+            <div class="ops-seg-mini" id="am-ci-filter">
+              <button type="button" class="ops-seg-btn active" data-cifilter="ALL">Tất cả</button>
+              <button type="button" class="ops-seg-btn" data-cifilter="PG">PG</button>
+              <button type="button" class="ops-seg-btn" data-cifilter="NV">NV</button>
+            </div>
+          </div>
+          <div id="am-ci-list" class="am-ci-list"></div>
+        </div>
+
+        <!-- Khối Tuyến Phát Tờ Rơi Tối Ưu (TSP + 2-opt + OSRM) -->
+        <div id="am-route-card" class="admin-card hidden">
+          <div class="admin-card-head">
+            <div>
+              <h3>🛣️ Tuyến Phát Tờ Rơi Tối Ưu (TSP + Đường thực tế)</h3>
+              <p class="muted" id="am-route-meta">Ưu tiên phủ đều 4 hướng qua Chợ, Trường học và Đối thủ.</p>
+            </div>
+            <div class="admin-head-btns">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-am-directions">🧭 Chỉ dẫn rẽ</button>
+              <a class="btn btn-ghost btn-sm" id="btn-am-gmaps-route" href="#" target="_blank" rel="noopener noreferrer">🗺️ Google Maps ↗</a>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-am-copy-route">📋 Copy</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-am-recalc-route">🔄 Tính lại</button>
+            </div>
+          </div>
+          <div id="am-route-stats" class="am-route-stats"></div>
+          <div id="am-route-stops-list" class="am-route-stops-list"></div>
+        </div>
+      </section>
+
       <!-- View: Quản trị Admin -->
       <section id="view-admin" class="view-section hidden">
         <div class="admin-card">
@@ -707,8 +864,9 @@
               <label for="new-role">Loại tài khoản</label>
               <select id="new-role">
                 <option value="user">Tài khoản thường (Nhân viên)</option>
+                <option value="manager">Quản trị viên (Bản đồ khu vực, đối thủ...; không xóa NV/Coupon)</option>
                 <option value="guest">Tài khoản khách (PG)</option>
-                <option value="admin">Admin</option>
+                <option value="admin">Admin (Toàn quyền)</option>
               </select>
             </div>
             <div class="field" id="new-can-post-wrap">
@@ -947,10 +1105,123 @@
     </div>
   </div>
 
+  <!-- Modal: Danh sách chi tiết địa điểm quét khu vực -->
+  <div id="am-detail-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close="am-detail-modal"></div>
+    <div class="modal-dialog modal-lg">
+      <div class="modal-head">
+        <h3 id="am-detail-title">Danh sách địa điểm</h3>
+        <button class="icon-btn" data-close="am-detail-modal" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="am-detail-toolbar">
+          <div class="ops-chip-wrap" id="am-detail-cat-chips">
+            <button type="button" class="ops-chip active" data-dcat="all">Tất cả</button>
+            <button type="button" class="ops-chip" data-dcat="doi_thu">Đối thủ</button>
+            <button type="button" class="ops-chip" data-dcat="he_thong_mwg">ĐMX/TGDĐ</button>
+            <button type="button" class="ops-chip" data-dcat="truong_hoc">Trường học</button>
+            <button type="button" class="ops-chip" data-dcat="cho">Chợ</button>
+            <button type="button" class="ops-chip" data-dcat="khac">Khác</button>
+          </div>
+          <div class="am-detail-search-row">
+            <input id="am-detail-search" type="search" placeholder="Lọc theo tên, địa chỉ, nguồn..." />
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-am-export-csv">📥 Xuất CSV</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-am-copy-list">📋 Copy</button>
+          </div>
+        </div>
+        <div id="am-detail-list" class="am-detail-list"></div>
+      </div>
+      <div class="modal-foot">
+        <span class="muted" id="am-detail-count-foot" style="margin-right:auto">0 địa điểm</span>
+        <button type="button" class="btn btn-primary" data-close="am-detail-modal">Đóng</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Quản lý bộ lọc Loại trừ Đối thủ -->
+  <div id="am-exclusions-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close="am-exclusions-modal"></div>
+    <div class="modal-dialog modal-lg">
+      <div class="modal-head">
+        <h3>🚫 Quản lý Loại trừ Đối thủ</h3>
+        <button class="icon-btn" data-close="am-exclusions-modal" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="settings-block">
+          <label class="settings-label">1. Từ khóa tự động loại trừ (chỉ áp dụng cho nhóm Đối thủ)</label>
+          <p class="muted" style="margin:0 0 8px">Ví dụ: thêm <code>điện cơ</code>, <code>sửa xe</code>, <code>vật tư</code> để không tính nhầm vào Đối thủ điện máy.</p>
+          <div class="marquee-input-row">
+            <input id="am-ex-kw-input" type="text" placeholder="Nhập từ khóa cần loại trừ..." />
+            <button type="button" class="btn btn-primary btn-sm" id="btn-am-add-kw">+ Thêm</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-am-reset-kw">Mặc định</button>
+          </div>
+          <div id="am-ex-kw-list" class="am-ex-chips" style="margin-top:10px"></div>
+        </div>
+
+        <div class="settings-block" style="margin-top:14px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
+            <label class="settings-label" style="margin:0">2. Các đối thủ đã loại riêng lẻ</label>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-am-clear-ex-places">Khôi phục tất cả</button>
+          </div>
+          <div id="am-ex-places-list" class="am-ex-places-list"></div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-primary" data-close="am-exclusions-modal">Xong</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Chỉ dẫn từng bước tuyến phát tờ rơi -->
+  <div id="am-directions-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close="am-directions-modal"></div>
+    <div class="modal-dialog modal-lg">
+      <div class="modal-head">
+        <h3>🧭 Chỉ dẫn Từng bước Tuyến Phát Tờ Rơi</h3>
+        <button class="icon-btn" data-close="am-directions-modal" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="am-directions-summary" class="ops-pill ok" style="margin-bottom:10px"></div>
+        <div id="am-directions-list" class="am-directions-list"></div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-ghost" id="btn-am-copy-directions">📋 Copy chỉ dẫn</button>
+        <button type="button" class="btn btn-primary" data-close="am-directions-modal">Đóng</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Cấu hình Google Places API Key (tùy chọn bổ sung dữ liệu ngoài OSM) -->
+  <div id="am-ggkey-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close="am-ggkey-modal"></div>
+    <div class="modal-dialog modal-sm">
+      <div class="modal-head">
+        <h3>🔑 Google Places API Key (Tùy chọn)</h3>
+        <button class="icon-btn" data-close="am-ggkey-modal" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted" style="margin-top:0">
+          Mặc định hệ thống quét miễn phí bằng <strong>OpenStreetMap</strong>. Nếu nhập thêm <strong>Google Places API Key</strong>, hệ thống sẽ quét song song cả Google Maps để phát hiện nhiều đối thủ hơn (Key được lưu bảo mật trên server D1).
+        </p>
+        <div id="am-ggkey-status" class="ops-pill neutral" style="margin-bottom:10px">Chưa cấu hình Key Google.</div>
+        <div class="field">
+          <label for="am-ggkey-input">Nhập Google Places API Key mới</label>
+          <input id="am-ggkey-input" type="password" autocomplete="off" placeholder="AIzaSy..." />
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-danger-outline btn-sm" id="btn-am-clear-ggkey">Xóa Key</button>
+        <button type="button" class="btn btn-primary" id="btn-am-save-ggkey">Lưu Key</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Thông báo nổi -->
   <div id="toast" class="toast hidden"></div>
 
+  <script src="/vendor/leaflet.js"></script>
   <script src="/app.js"></script>
   <script src="/portal-ops.js"></script>
+  <script src="/area-map.js"></script>
 </body>
 </html>

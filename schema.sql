@@ -1,5 +1,5 @@
 -- Schema khởi tạo đầy đủ cho Cloudflare D1 (DMX275)
--- Hỗ trợ 3 loại tài khoản: admin (Quản trị), user (Nhân viên), guest (Khách / PG)
+-- Hỗ trợ 4 loại tài khoản: admin (Admin toàn quyền), manager (Quản trị viên), user (Nhân viên), guest (Khách / PG)
 -- Các bảng mở rộng cũng được tự động tạo qua CREATE TABLE IF NOT EXISTS khi API chạy lần đầu.
 
 CREATE TABLE IF NOT EXISTS users (
@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS users (
   display_name TEXT NOT NULL DEFAULT '',
   password_hash TEXT NOT NULL,
   salt TEXT NOT NULL,
-  role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('admin', 'user', 'guest')),
+  role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('admin', 'manager', 'user', 'guest')),
   account_type TEXT NOT NULL DEFAULT '',
   can_post INTEGER NOT NULL DEFAULT 1,
   is_active INTEGER NOT NULL DEFAULT 1,
@@ -99,6 +99,14 @@ CREATE TABLE IF NOT EXISTS checkins (
 CREATE TABLE IF NOT EXISTS flyer_assignments (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   payload_json TEXT NOT NULL DEFAULT '{}',
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS map_workspace_state (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  payload_json TEXT NOT NULL DEFAULT '{}',
+  updated_by INTEGER,
+  updated_by_name TEXT NOT NULL DEFAULT '',
   updated_at INTEGER NOT NULL
 );
 

@@ -194,14 +194,16 @@ export function jsonResponse(data, status = 200, extraHeaders = {}) {
 
 /**
  * Chuẩn hóa vai trò hiệu lực của tài khoản:
- * - 'admin': Quản trị viên
- * - 'user' : Tài khoản thường (Nhân viên)
- * - 'guest': Tài khoản khách (PG)
- * Tương thích ngược với bảng users D1 cũ có CHECK (role IN ('admin', 'user')).
+ * - 'admin'  : Admin (Toàn quyền)
+ * - 'manager': Quản trị viên (Xem bản đồ khu vực, đối thủ...; KHÔNG xóa tài khoản/tên nhân viên, KHÔNG thêm/xóa mã coupon của người khác)
+ * - 'user'   : Tài khoản thường (Nhân viên)
+ * - 'guest'  : Tài khoản khách (PG)
+ * Tương thích ngược với bảng users D1 cũ có CHECK (role IN ('admin', 'user')) hoặc CHECK (role IN ('admin', 'user', 'guest')).
  */
 export function resolveEffectiveRole(row) {
   if (!row) return 'guest';
   if (row.role === 'admin') return 'admin';
+  if (row.role === 'manager' || row.account_type === 'manager') return 'manager';
   if (row.role === 'guest' || row.account_type === 'guest') return 'guest';
   return 'user';
 }
@@ -213,7 +215,14 @@ export function formatPublicUser(row) {
     username: row.username,
     display_name: row.display_name || '',
     role,
-    can_post: role === 'admin' ? 1 : role === 'guest' ? 0 : Number(row.can_post) === 1 ? 1 : 0,
+    can_post:
+      role === 'admin' || role === 'manager'
+        ? 1
+        : role === 'guest'
+        ? 0
+        : Number(row.can_post) === 1
+        ? 1
+        : 0,
     is_active: Number(row.is_active ?? 1),
     created_at: row.created_at,
   };
@@ -240,6 +249,8 @@ export async function ensureUsersSchema(env) {
   const tableSql = String(meta?.sql || '');
   const supportsGuestInRoleCheck =
     !tableSql.includes('CHECK') || tableSql.includes("'guest'") || tableSql.includes('"guest"');
+  const supportsManagerInRoleCheck =
+    !tableSql.includes('CHECK') || tableSql.includes("'manager'") || tableSql.includes('"manager"');
 
   await env.DB.prepare(
     `CREATE TABLE IF NOT EXISTS login_attempts (
@@ -250,18 +261,26 @@ export async function ensureUsersSchema(env) {
     )`
   ).run();
 
-  const state = { supportsGuestInRoleCheck };
+  const state = { supportsGuestInRoleCheck, supportsManagerInRoleCheck };
   schemaStateCache.set(env.DB, state);
   return state;
 }
 
 /**
- * Chuyển đổi vai trò mong muốn ('admin' | 'user' | 'guest') sang cặp cột lưu an toàn trong D1.
+ * Chuyển đổi vai trò mong muốn ('admin' | 'manager' | 'user' | 'guest') sang cặp cột lưu an toàn trong D1.
  */
 export async function mapRoleForStorage(env, desiredRole, desiredCanPost) {
   const schema = await ensureUsersSchema(env);
   if (desiredRole === 'admin') {
     return { dbRole: 'admin', accountType: 'admin', canPost: 1, effectiveRole: 'admin' };
+  }
+  if (desiredRole === 'manager') {
+    return {
+      dbRole: schema.supportsManagerInRoleCheck ? 'manager' : 'user',
+      accountType: 'manager',
+      canPost: 1,
+      effectiveRole: 'manager',
+    };
   }
   if (desiredRole === 'guest') {
     return {
@@ -420,13 +439,28 @@ export async function requireStaff(request, env) {
   return auth;
 }
 
-/** Chỉ Admin hoặc Tài khoản thường có chức năng đăng bài (can_post = 1) */
+/** Chỉ Admin, Quản trị viên hoặc Tài khoản thường có chức năng đăng bài (can_post = 1) */
 export async function requireStaffCanPost(request, env) {
   const auth = await requireStaff(request, env);
   if (auth.error) return auth;
-  if (auth.user.role !== 'admin' && auth.user.can_post !== 1) {
+  if (auth.user.role !== 'admin' && auth.user.role !== 'manager' && auth.user.can_post !== 1) {
     return {
-      error: jsonResponse({ error: 'Chỉ Admin hoặc tài khoản nhân viên có quyền đăng bài mới thực hiện được thao tác này.' }, 403),
+      error: jsonResponse({ error: 'Chỉ Admin, Quản trị viên hoặc tài khoản nhân viên có quyền đăng bài mới thực hiện được thao tác này.' }, 403),
+    };
+  }
+  return auth;
+}
+
+/** Chỉ Admin hoặc Quản trị viên (ví dụ: Bản đồ khu vực, quét đối thủ, trường học, chợ...) */
+export async function requireManagerOrAdmin(request, env) {
+  const auth = await requireAuth(request, env);
+  if (auth.error) return auth;
+  if (auth.user.role !== 'admin' && auth.user.role !== 'manager') {
+    return {
+      error: jsonResponse(
+        { error: 'Chỉ tài khoản Admin hoặc Quản trị viên mới có quyền xem Bản đồ khu vực.' },
+        403
+      ),
     };
   }
   return auth;

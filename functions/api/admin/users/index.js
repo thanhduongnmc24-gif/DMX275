@@ -22,8 +22,9 @@ export async function onRequestGet(context) {
      ORDER BY
        CASE
          WHEN u.role = 'admin' THEN 0
-         WHEN u.role = 'guest' OR u.account_type = 'guest' THEN 2
-         ELSE 1
+         WHEN u.role = 'manager' OR u.account_type = 'manager' THEN 1
+         WHEN u.role = 'guest' OR u.account_type = 'guest' THEN 3
+         ELSE 2
        END,
        u.created_at DESC`
   ).all();
@@ -48,7 +49,13 @@ export async function onRequestPost(context) {
   const displayName = (body?.display_name || username).trim();
   const password = body?.password || '';
   const desiredRole =
-    body?.role === 'admin' ? 'admin' : body?.role === 'guest' ? 'guest' : 'user';
+    body?.role === 'admin'
+      ? 'admin'
+      : body?.role === 'manager'
+      ? 'manager'
+      : body?.role === 'guest'
+      ? 'guest'
+      : 'user';
   const desiredCanPost = body?.can_post === false || body?.can_post === 0 ? 0 : 1;
 
   if (!/^[a-zA-Z0-9._-]{3,32}$/.test(username)) {

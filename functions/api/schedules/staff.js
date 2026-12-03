@@ -1,4 +1,4 @@
-import { jsonResponse, requireStaff, requireStaffCanPost } from '../../_lib/auth.js';
+import { jsonResponse, requireAdmin, requireStaff, requireStaffCanPost } from '../../_lib/auth.js';
 import {
   buildWeekMetaFromMonday,
   ensureStaffSchedulesTable,
@@ -75,7 +75,8 @@ export async function onRequestGet(context) {
       current: { week_key: currentMeta.week_key, week_label: currentMeta.week_label, khoang_ngay: currentMeta.khoang_ngay },
       next: { week_key: nextMeta.week_key, week_label: nextMeta.week_label, khoang_ngay: nextMeta.khoang_ngay },
     },
-    can_manage: auth.user.role === 'admin' || auth.user.can_post === 1,
+    can_manage: auth.user.role === 'admin' || auth.user.role === 'manager' || auth.user.can_post === 1,
+    can_delete: auth.user.role === 'admin',
   });
 }
 
@@ -162,11 +163,11 @@ export async function onRequestPost(context) {
 
 /**
  * DELETE /api/schedules/staff?week=<week_key>
- * - Chỉ Admin hoặc Tài khoản thường có chức năng đăng bài (can_post = 1)
+ * - Chỉ Admin mới được xóa lịch tuần nhân viên (Quản trị viên & Nhân viên không được xóa).
  */
 export async function onRequestDelete(context) {
   const { request, env } = context;
-  const auth = await requireStaffCanPost(request, env);
+  const auth = await requireAdmin(request, env);
   if (auth.error) return auth.error;
 
   await ensureStaffSchedulesTable(env);

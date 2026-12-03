@@ -34,6 +34,7 @@
     active: null,
     suggestedWeeks: null,
     canManage: false,
+    canDelete: false,
     selectedWeek: '',
     deptFilter: 'ALL',
     search: '',
@@ -97,10 +98,11 @@
       ssState.active = data.active || null;
       ssState.suggestedWeeks = data.suggested_weeks || null;
       ssState.canManage = Boolean(data.can_manage);
+      ssState.canDelete = Boolean(data.can_delete);
       ssState.selectedWeek = ssState.active?.week_key || '';
 
       $('btn-open-ss-paste')?.classList.toggle('hidden', !ssState.canManage);
-      $('btn-delete-ss-week')?.classList.toggle('hidden', !ssState.canManage || !ssState.active);
+      $('btn-delete-ss-week')?.classList.toggle('hidden', !ssState.canDelete || !ssState.active);
 
       // Cập nhật nhãn gợi ý tuần khi bảng không có ngày tháng
       const fbSel = $('ss-fallback-week');
@@ -469,6 +471,7 @@
     staff: [],
     weeks: [],
     canManage: false,
+    canDelete: false,
     regWeekKind: 'current',
     regDraft: ['', '', '', '', '', '', ''],
     teamWeekKind: 'current',
@@ -518,6 +521,7 @@
       pgState.staff = data.staff || [];
       pgState.weeks = data.weeks || [];
       pgState.canManage = Boolean(data.can_manage_staff);
+      pgState.canDelete = Boolean(data.can_delete_staff);
 
       $('pg-tab-manage')?.classList.toggle('hidden', !pgState.canManage);
       if ($('pg-total-badge')) $('pg-total-badge').textContent = String(pgState.staff.length);
@@ -777,7 +781,11 @@
           <td>${idx + 1}</td>
           <td><strong>${escapeHtml(p.ten)}</strong></td>
           <td>${escapeHtml(p.boPhan || '')}</td>
-          <td><button type="button" class="btn btn-danger-outline btn-sm" data-del-pg="${p.id}" data-pg-name="${escapeHtml(p.ten)}">Xóa</button></td>
+          <td>${
+            pgState.canDelete
+              ? `<button type="button" class="btn btn-danger-outline btn-sm" data-del-pg="${p.id}" data-pg-name="${escapeHtml(p.ten)}">Xóa</button>`
+              : '<span class="muted">Chỉ Admin</span>'
+          }</td>
         </tr>
       `
       )

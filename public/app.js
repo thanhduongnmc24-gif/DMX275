@@ -219,25 +219,33 @@ function enterApp() {
   $('app-shell').classList.remove('hidden');
 
   const isAdmin = state.user.role === 'admin';
+  const isManager = state.user.role === 'manager';
   const isGuest = state.user.role === 'guest';
-  const canPost = isAdmin || (state.user.role === 'user' && state.user.can_post === 1);
+  const canViewMap = isAdmin || isManager;
+  const canPost = isAdmin || isManager || (state.user.role === 'user' && state.user.can_post === 1);
 
   const displayName = state.user.display_name || state.user.username;
   $('drawer-user-title').textContent = state.user.username.toUpperCase();
   $('current-user-name').textContent = displayName;
 
   const roleEl = $('current-user-role');
-  roleEl.textContent = isAdmin ? 'Admin' : isGuest ? 'Khách (PG)' : 'Nhân viên';
+  roleEl.textContent = roleDisplayLabel(state.user.role);
   roleEl.classList.toggle('admin', isAdmin);
+  roleEl.classList.toggle('manager', isManager);
   roleEl.classList.toggle('guest', isGuest);
 
-  // Phân quyền thanh menu trái: Khách (PG) CHỈ thấy Đăng ký & Lịch PG, Check-in, Cài đặt giao diện và Đăng xuất
+  // Phân quyền thanh menu trái:
+  // - Admin: Toàn quyền (bao gồm Bản đồ khu vực & Quản trị)
+  // - Quản trị viên: Xem Bản đồ khu vực, bài viết, lịch, lấy coupon cá nhân (KHÔNG vào Quản trị/xóa NV/thêm-xóa coupon)
+  // - Nhân viên: Nội bộ (KHÔNG xem Bản đồ khu vực, KHÔNG vào Quản trị)
+  // - Khách (PG): CHỈ thấy Đăng ký & Lịch PG, Check-in, Cài đặt giao diện và Đăng xuất
   $('nav-home').classList.toggle('hidden', isGuest);
   $('nav-new-post').classList.toggle('hidden', !canPost);
   $('nav-coupons').classList.toggle('hidden', isGuest);
   $('nav-staff-schedule').classList.toggle('hidden', isGuest);
   $('nav-pg-schedule').classList.remove('hidden');
   $('nav-checkin').classList.remove('hidden');
+  $('nav-area-map')?.classList.toggle('hidden', !canViewMap);
   $('nav-admin').classList.toggle('hidden', !isAdmin);
   const settingsLbl = $('nav-settings-label');
   if (settingsLbl) settingsLbl.textContent = isGuest ? 'Cài đặt giao diện' : 'Cài đặt';
@@ -264,6 +272,7 @@ function showView(viewId) {
     'view-staff-schedule',
     'view-pg-schedule',
     'view-checkin',
+    'view-area-map',
   ]) {
     const node = $(id);
     if (node) node.classList.toggle('hidden', id !== viewId);
@@ -307,6 +316,13 @@ async function handleRoute() {
     showView('view-staff-schedule');
     setActiveNav('staff-schedule');
     if (window.DMX275Ops) await window.DMX275Ops.openStaffSchedule();
+    return;
+  }
+
+  if (hash === '#area-map' && (state.user.role === 'admin' || state.user.role === 'manager')) {
+    showView('view-area-map');
+    setActiveNav('area-map');
+    if (window.DMX275AreaMap) await window.DMX275AreaMap.openAreaMap();
     return;
   }
 
@@ -714,6 +730,7 @@ async function loadAdminDashboard() {
 
 function roleDisplayLabel(role) {
   if (role === 'admin') return 'Admin';
+  if (role === 'manager') return 'Quản trị viên';
   if (role === 'guest') return 'Khách (PG)';
   return 'Nhân viên';
 }
@@ -726,16 +743,20 @@ function renderUsersTable(users) {
       const postPermLabel =
         u.role === 'admin'
           ? 'Toàn quyền'
+          : u.role === 'manager'
+          ? 'Bản đồ khu vực & Đăng bài (không xóa NV/Coupon)'
           : u.role === 'guest'
           ? 'Chỉ PG + Check-in'
           : u.can_post === 1
           ? 'Đăng bài & dán lịch NV'
           : 'Chỉ xem';
+      const roleTagClass =
+        u.role === 'guest' ? 'tag-guest' : u.role === 'manager' ? 'tag-manager' : u.role === 'admin' ? 'tag-admin' : '';
       return `
         <tr>
           <td><strong>${escapeHtml(u.username)}</strong></td>
           <td>${escapeHtml(u.display_name || '')}</td>
-          <td><span class="tag ${u.role === 'guest' ? 'tag-guest' : ''}">${roleDisplayLabel(u.role)}</span></td>
+          <td><span class="tag ${roleTagClass}">${roleDisplayLabel(u.role)}</span></td>
           <td>${postPermLabel}</td>
           <td>${u.post_count || 0}</td>
           <td>${u.is_active === 1 ? '<span class="status-ok">Hoạt động</span>' : '<span class="status-locked">Đã khóa</span>'}</td>
@@ -796,15 +817,16 @@ function renderUsersTable(users) {
           showToast(`Đã đổi mật khẩu cho ${btn.dataset.name}. Phiên cũ đã được đăng xuất.`);
         } else if (act === 'change-role') {
           const cur = btn.dataset.role;
+          const defaultChoice = cur === 'user' ? '1' : cur === 'manager' ? '2' : cur === 'guest' ? '3' : '4';
           const choice = prompt(
-            `Chọn loại tài khoản mới cho "${btn.dataset.name}" (hiện tại: ${roleDisplayLabel(cur)}):\n1 = Tài khoản thường (Nhân viên)\n2 = Tài khoản khách (PG)\n3 = Admin`,
-            cur === 'user' ? '1' : cur === 'guest' ? '2' : '3'
+            `Chọn loại tài khoản mới cho "${btn.dataset.name}" (hiện tại: ${roleDisplayLabel(cur)}):\n1 = Tài khoản thường (Nhân viên)\n2 = Quản trị viên (Xem bản đồ khu vực, đối thủ...; không xóa NV / không thêm-xóa Coupon)\n3 = Tài khoản khách (PG)\n4 = Admin (Toàn quyền)`,
+            defaultChoice
           );
           if (!choice) return;
-          const map = { '1': 'user', '2': 'guest', '3': 'admin' };
+          const map = { '1': 'user', '2': 'manager', '3': 'guest', '4': 'admin' };
           const nextRole = map[choice.trim()];
           if (!nextRole) {
-            showToast('Hãy nhập 1, 2 hoặc 3.');
+            showToast('Hãy nhập 1, 2, 3 hoặc 4.');
             return;
           }
           await apiFetch(`/api/admin/users/${id}`, {
@@ -1229,6 +1251,10 @@ $('nav-pg-schedule')?.addEventListener('click', () => {
 $('nav-checkin')?.addEventListener('click', () => {
   closeDrawer();
   window.location.hash = '#checkin';
+});
+$('nav-area-map')?.addEventListener('click', () => {
+  closeDrawer();
+  window.location.hash = '#area-map';
 });
 $('btn-settings-change-pass')?.addEventListener('click', () => {
   $('settings-modal').classList.add('hidden');
