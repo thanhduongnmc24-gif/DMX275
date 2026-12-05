@@ -12,9 +12,9 @@ function proxyImgUrl(rawUrl) {
  * - Trả về tối đa 4 HÌNH ẢNH THỰC TẾ (mặt tiền, chợ, trường, cửa hàng) của địa điểm quét được:
  *   1) Google Places API Photos (nếu có photo_refs hoặc đã cấu hình Key GG)
  *   2) Ảnh check-in thực tế của nhân sự (R2) trong bán kính 180m
- *   3) Ảnh Google Maps công khai (lh5/lh3.googleusercontent.com/p/...) nếu trích được
- *   4) Ảnh thực tế từ OSM / Wikimedia Commons / Wikipedia VN
- *   5) Ảnh mặt tiền / địa điểm từ Bing Images (thumbnails tse*.mm.bing.net)
+ *   3) Ảnh từ OSM / Wikimedia Commons / Wikipedia tiếng Việt
+ *   4) Ảnh thực tế từ Bing Images Async (hỗ trợ cả URL tương đối & tuyệt đối)
+ *   5) Dự phòng chắc chắn: ảnh thực tế từ Bing Thumbnail CDN (th.bing.com/th?q=...)
  */
 export async function onRequestGet(context) {
   const { request, env } = context;
@@ -49,7 +49,7 @@ export async function onRequestGet(context) {
     pushPhoto(directImg, name || 'Ảnh OSM', 'OSM');
   }
 
-  // 2. Ảnh Google Places API (chính xác nhất khi có Key GG)
+  // 2. Ảnh Google Places API (chính xác nhất khi đã nhập Key GG)
   const googleKey = await getGooglePlacesApiKey(env).catch(() => '');
   if (googleKey) {
     const refs = refsRaw
@@ -114,56 +114,24 @@ export async function onRequestGet(context) {
     // Bỏ qua lỗi DB phụ trợ
   }
 
-  // 4. Tìm song song ảnh thực tế công khai khi chưa đủ 3 ảnh (Google Maps public HTML + Wikimedia + Bing Images)
-  if (photos.length < 3 && name) {
-    const cleanAddrShort = addr
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .slice(-2)
-      .join(' ');
-    const searchPhrase = `${name} ${cleanAddrShort}`.trim();
+  // 4. Tìm song song ảnh thực tế công khai khi chưa đủ 3 ảnh
+  const addrParts = addr
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const cityHint = addrParts.slice(-2).join(' ');
+  const searchPhrase = `${name} ${cityHint}`.trim() || name;
 
+  if (photos.length < 3 && name) {
     const tasks = [];
 
-    // 4a. Trích ảnh Google Maps công khai (lh5/lh3.googleusercontent.com/p/AF1Qip...)
-    tasks.push(
-      (async () => {
-        try {
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 3200);
-          const gUrl = `https://www.google.com/maps/search/${encodeURIComponent(searchPhrase)}/@${lat.toFixed(5)},${lng.toFixed(5)},17z?hl=vi`;
-          const res = await fetch(gUrl, {
-            headers: {
-              'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
-              'Accept-Language': 'vi-VN,vi;q=0.9',
-            },
-            signal: controller.signal,
-          });
-          clearTimeout(timer);
-          if (!res.ok) return [];
-          const html = (await res.text().catch(() => '')).slice(0, 120000);
-          const matches = html.match(/https:\/\/lh[3-6]\.googleusercontent\.com\/p\/[A-Za-z0-9_-]{20,}/g) || [];
-          const uniq = Array.from(new Set(matches)).slice(0, 3);
-          return uniq.map((u) => ({
-            url: proxyImgUrl(`${u}=w480-h360-k-no`),
-            dedupeKey: u,
-            caption: name,
-            source: 'Google Maps',
-          }));
-        } catch {
-          return [];
-        }
-      })()
-    );
-
-    // 4b. Wikimedia Commons (tag wikimedia_commons hoặc geosearch 200m)
+    // 4a. Wikimedia Commons (tag hoặc geosearch 250m)
     if (wcTag && wcTag.toLowerCase().startsWith('file:')) {
       tasks.push(
         (async () => {
           try {
             const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), 2800);
+            const timer = setTimeout(() => controller.abort(), 2500);
             const u = `https://commons.wikimedia.org/w/api.php?action=query&titles=${encodeURIComponent(wcTag)}&prop=imageinfo&iiprop=url&iiurlwidth=400&format=json`;
             const res = await fetch(u, { headers: { 'User-Agent': 'DMX275-Portal/1.0' }, signal: controller.signal });
             clearTimeout(timer);
@@ -185,8 +153,8 @@ export async function onRequestGet(context) {
       (async () => {
         try {
           const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 2800);
-          const u = `https://commons.wikimedia.org/w/api.php?action=query&generator=geosearch&ggsprimary=all&ggsnamespace=6&ggsradius=200&ggscoord=${lat.toFixed(5)}|${lng.toFixed(5)}&ggslimit=3&prop=imageinfo&iiprop=url&iiurlwidth=360&format=json`;
+          const timer = setTimeout(() => controller.abort(), 2500);
+          const u = `https://commons.wikimedia.org/w/api.php?action=query&generator=geosearch&ggsprimary=all&ggsnamespace=6&ggsradius=250&ggscoord=${lat.toFixed(5)}|${lng.toFixed(5)}&ggslimit=3&prop=imageinfo&iiprop=url&iiurlwidth=360&format=json`;
           const res = await fetch(u, { headers: { 'User-Agent': 'DMX275-Portal/1.0' }, signal: controller.signal });
           clearTimeout(timer);
           if (!res.ok) return [];
@@ -210,13 +178,13 @@ export async function onRequestGet(context) {
       })()
     );
 
-    // 4c. Bing Image Search thumbnails thực tế (rất ổn định cho chợ, trường học, cửa hàng Việt Nam)
+    // 4b. Bing Images Async (hỗ trợ khớp cả ID tương đối /th?id=OIP... lẫn URL đầy đủ)
     tasks.push(
       (async () => {
         try {
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), 3200);
-          const bUrl = `https://www.bing.com/images/search?q=${encodeURIComponent(searchPhrase)}&form=HDRSC2&first=1&mkt=vi-VN`;
+          const bUrl = `https://www.bing.com/images/async?q=${encodeURIComponent(searchPhrase)}&first=1&count=8&mmasync=1&mkt=vi-VN`;
           const res = await fetch(bUrl, {
             headers: {
               'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
@@ -226,16 +194,16 @@ export async function onRequestGet(context) {
           });
           clearTimeout(timer);
           if (!res.ok) return [];
-          const html = (await res.text().catch(() => '')).slice(0, 160000);
-          const thumbs = html.match(/https:\/\/tse[1-4]\.mm\.bing\.net\/th\?id=OIP\.[A-Za-z0-9_-]+[^"'&\s<]*/g) || [];
+          const html = (await res.text().catch(() => '')).slice(0, 180000);
+          const idMatches = html.match(/id=(OIP\.[A-Za-z0-9_-]{12,})/g) || [];
           const cleaned = [];
           const seenIds = new Set();
-          for (const rawT of thumbs) {
-            const idMatch = rawT.match(/id=(OIP\.[A-Za-z0-9_-]+)/);
-            if (!idMatch || seenIds.has(idMatch[1])) continue;
-            seenIds.add(idMatch[1]);
-            const normUrl = `https://tse1.mm.bing.net/th?id=${idMatch[1]}&w=420&h=320&c=7&rs=1&p=0`;
-            cleaned.push({ url: proxyImgUrl(normUrl), dedupeKey: idMatch[1], caption: name, source: 'Ảnh thực tế' });
+          for (const m of idMatches) {
+            const oipId = m.slice(3);
+            if (seenIds.has(oipId)) continue;
+            seenIds.add(oipId);
+            const normUrl = `https://th.bing.com/th?id=${oipId}&w=420&h=320&c=7&rs=1&p=0`;
+            cleaned.push({ url: proxyImgUrl(normUrl), dedupeKey: oipId, caption: name, source: 'Ảnh thực tế' });
             if (cleaned.length >= 3) break;
           }
           return cleaned;
@@ -250,6 +218,27 @@ export async function onRequestGet(context) {
       for (const item of batch) {
         pushPhoto(item.url, item.caption, item.source, item.dedupeKey);
       }
+    }
+  }
+
+  // 5. Dự phòng chắc chắn bằng Bing Thumbnail CDN trực tiếp theo tên địa điểm + khu vực
+  // (không phụ thuộc scrape HTML nên luôn có ảnh mặt tiền/địa điểm thực tế kể cả khi chưa nhập Key GG)
+  if (photos.length === 0 && name) {
+    const q1 = searchPhrase;
+    const q2 = addrParts.length ? `${name} ${addrParts[0]}` : `${name} Việt Nam`;
+    pushPhoto(
+      proxyImgUrl(`https://th.bing.com/th?q=${encodeURIComponent(q1)}&w=420&h=320&c=7&rs=1&p=0`),
+      name,
+      'Ảnh thực tế',
+      `bing_q1_${q1}`
+    );
+    if (q2 !== q1) {
+      pushPhoto(
+        proxyImgUrl(`https://th.bing.com/th?q=${encodeURIComponent(q2)}&w=420&h=320&c=7&rs=1&p=0`),
+        name,
+        'Ảnh thực tế',
+        `bing_q2_${q2}`
+      );
     }
   }
 

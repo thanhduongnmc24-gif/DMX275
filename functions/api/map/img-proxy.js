@@ -11,6 +11,7 @@ const ALLOWED_IMAGE_HOSTS = new Set([
   'geo2.ggpht.com',
   'geo3.ggpht.com',
   'upload.wikimedia.org',
+  'th.bing.com',
   'tse1.mm.bing.net',
   'tse2.mm.bing.net',
   'tse3.mm.bing.net',
@@ -64,10 +65,15 @@ export async function onRequestGet(context) {
       return new Response('Not an image', { status: 415 });
     }
 
+    const buf = await upstream.arrayBuffer();
+    if (!buf || buf.byteLength < 1000) {
+      return new Response('Empty placeholder image', { status: 404 });
+    }
+
     const headers = new Headers();
     headers.set('Content-Type', ct);
     headers.set('Cache-Control', 'private, max-age=86400');
-    return new Response(upstream.body, { status: 200, headers });
+    return new Response(buf, { status: 200, headers });
   } catch {
     return new Response('Image fetch failed', { status: 502 });
   }

@@ -1976,8 +1976,8 @@
     amState.detailCat = cat;
     amState.detailSearch = '';
     if ($('am-detail-search')) $('am-detail-search').value = '';
-    renderDetailModalList();
     $('am-detail-modal')?.classList.remove('hidden');
+    renderDetailModalList();
   }
 
   function renderDetailModalList() {
@@ -2060,12 +2060,11 @@
         renderPhotoStripInto(photoStrip, p, cached, false);
       } else {
         renderPhotoStripInto(photoStrip, p, [], true);
-        if (photoObserver) {
+        if (idx < 8 || !photoObserver) {
+          pendingPhotoQueue.push({ container: photoStrip, place: p });
+        } else {
           photoStrip._amPlace = p;
           photoObserver.observe(photoStrip);
-        } else {
-          pendingPhotoQueue.push({ container: photoStrip, place: p });
-          pumpPhotoQueue();
         }
       }
 
@@ -2074,6 +2073,7 @@
       frag.appendChild(row);
     });
     box.appendChild(frag);
+    pumpPhotoQueue();
   }
 
   function exportDetailCsv() {
