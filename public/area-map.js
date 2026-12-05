@@ -220,6 +220,13 @@
     return mapObj;
   }
 
+  function isCellInsideScanCircle(gx, gy, origin, gridMeters) {
+    const [la, lo] = cellCenterLatLng(gx, gy, origin, gridMeters);
+    const radius = Number(amState.workspace.radius || 2000);
+    const centers = getActiveCenters();
+    return centers.some((c) => haversineM(Number(c.lat), Number(c.lng), la, lo) <= radius + gridMeters * 0.2);
+  }
+
   function findZoneForPlace(place, cellMap, origin, gridMeters) {
     if (!place || !cellMap.size) return null;
     const [gx, gy] = latLngToCell(Number(place.lat), Number(place.lng), origin, gridMeters);
@@ -1261,6 +1268,10 @@
     const origin = getZoneOrigin();
     const gridMeters = getZoneGridMeters();
     const [gx, gy] = latLngToCell(lat, lng, origin, gridMeters);
+    if (!isCellInsideScanCircle(gx, gy, origin, gridMeters)) {
+      showToast('Chỉ được vẽ khối ở bên trong vòng tròn bán kính quét.');
+      return;
+    }
     const key = `${gx},${gy}`;
 
     const alreadyInTarget = (target.cells || []).some((c) => c[0] === gx && c[1] === gy);
@@ -1300,6 +1311,7 @@
     const addCell = (gx, gy) => {
       const k = `${gx},${gy}`;
       if (addedKeys.has(k)) return;
+      if (!isCellInsideScanCircle(gx, gy, origin, gridMeters)) return;
       addedKeys.add(k);
       addedCells.push([gx, gy]);
     };
@@ -1344,7 +1356,10 @@
       }
     }
 
-    if (!addedCells.length) return;
+    if (!addedCells.length) {
+      showToast('Vui lòng khoanh ở bên trong vòng tròn bán kính quét.');
+      return;
+    }
 
     // 3. Gỡ ô trùng khỏi các khối khác để đảm bảo không bao giờ chồng lấn
     zones.forEach((z) => {

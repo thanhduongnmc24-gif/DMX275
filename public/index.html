@@ -739,20 +739,22 @@
         <!-- Khối Bản đồ tương tác -->
         <div class="admin-card am-map-card" id="am-map-card">
           <div class="am-map-toolbar">
-            <select id="am-basemap-select" class="am-basemap-select" aria-label="Chọn loại bản đồ">
-              <option value="gg-road">🗺️ GG Bản đồ</option>
-              <option value="gg-sat">🛰️ GG Vệ tinh</option>
-              <option value="osm">🌍 OSM</option>
-            </select>
-            <div class="am-map-actions">
-              <button type="button" class="btn btn-ghost btn-sm am-toggle-btn" id="btn-am-pick-center" title="Chạm lên bản đồ để dời tâm quét (hoặc kéo ghim 🏪)">🎯 Đổi tâm</button>
-              <button type="button" class="btn btn-ghost btn-sm am-toggle-btn active" id="btn-am-toggle-route">🛣️ Tuyến: Bật</button>
-              <button type="button" class="btn btn-ghost btn-sm am-toggle-btn" id="btn-am-toggle-status">📍 Trạng thái phát</button>
-              <div class="ops-seg-mini hidden" id="am-zone-tool-switch">
+            <div class="am-toolbar-row">
+              <select id="am-basemap-select" class="am-basemap-select" aria-label="Chọn loại bản đồ">
+                <option value="gg-road">🗺️ GG Bản đồ</option>
+                <option value="gg-sat">🛰️ GG Vệ tinh</option>
+                <option value="osm">🌍 OSM</option>
+              </select>
+              <button type="button" class="btn btn-ghost btn-sm am-toggle-btn am-tb-btn" id="btn-am-pick-center" title="Chạm lên bản đồ để dời tâm quét (hoặc kéo ghim 🏪)">🎯 Đổi tâm</button>
+              <button type="button" class="btn btn-ghost btn-sm am-tb-btn" id="btn-am-expand" title="Phóng to / Thu nhỏ bản đồ">⛶ Mở rộng</button>
+            </div>
+            <div class="am-toolbar-row am-toolbar-row-sub">
+              <button type="button" class="btn btn-ghost btn-sm am-toggle-btn am-tb-grow active" id="btn-am-toggle-route">🛣️ Tuyến: Bật</button>
+              <button type="button" class="btn btn-ghost btn-sm am-toggle-btn am-tb-grow" id="btn-am-toggle-status">📍 Trạng thái phát</button>
+              <div class="ops-seg-mini am-zone-seg-full hidden" id="am-zone-tool-switch">
                 <button type="button" class="ops-seg-btn active" data-ztool="view">👁️ Xem / chọn</button>
                 <button type="button" class="ops-seg-btn" data-ztool="draw">✏️ Vẽ khối</button>
               </div>
-              <button type="button" class="btn btn-ghost btn-sm" id="btn-am-expand" title="Phóng to / Thu nhỏ bản đồ">⛶ Mở rộng</button>
             </div>
           </div>
 

@@ -2428,24 +2428,68 @@ html[data-theme='dark-neon'] .am-store-chip.active {
 }
 
 .am-basemap-select {
-  padding: 6px 10px;
+  flex: 1 1 110px;
+  min-width: 0;
+  height: 34px;
+  padding: 0 8px;
   border-radius: 9px;
   border: 1px solid var(--input-border);
   background: var(--input-bg);
   color: var(--text);
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   font-weight: 700;
   cursor: pointer;
-  flex-shrink: 0;
 }
 
 .am-map-toolbar {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  gap: 6px;
   margin-bottom: 8px;
+}
+
+.am-toolbar-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.am-tb-btn {
+  height: 34px;
+  padding: 0 9px !important;
+  font-size: 0.78rem !important;
+  white-space: nowrap;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.am-tb-grow {
+  flex: 1 1 0;
+  height: 34px;
+  font-size: 0.8rem !important;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.am-zone-seg-full {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+}
+
+.am-zone-seg-full.hidden {
+  display: none !important;
+}
+
+.am-zone-seg-full .ops-seg-btn {
+  text-align: center;
+  padding: 6px 8px;
+  font-size: 0.8rem;
 }
 
 .am-map-actions {
@@ -2988,22 +3032,24 @@ html[data-theme='dark-neon'] .am-store-chip.active {
 .am-mode-bar {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  margin-bottom: 12px;
+  gap: 6px;
+  margin-bottom: 8px;
 }
 
 .am-mode-tab {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: 12px;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 9px;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
   font-weight: 700;
-  font-size: 0.9rem;
+  font-size: 0.79rem;
+  line-height: 1.2;
+  white-space: nowrap;
   cursor: pointer;
   transition: all 0.15s ease;
 }
