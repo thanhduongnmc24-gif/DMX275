@@ -447,9 +447,7 @@
     try {
       localStorage.setItem('dmx275_am_basemap', kind);
     } catch {}
-    document.querySelectorAll('#am-basemap-switch .ops-seg-btn').forEach((b) => {
-      b.classList.toggle('active', b.dataset.basemap === kind);
-    });
+    if ($('am-basemap-select')) $('am-basemap-select').value = kind;
     if (!map) return;
     if (tileLayer) map.removeLayer(tileLayer);
     tileLayer = createTileLayer(kind);
@@ -654,7 +652,12 @@
       b.classList.toggle('active', b.dataset.dmethod === amState.drawMethod);
     });
     const isPoly = isDrawing && amState.drawMethod === 'poly';
-    $('btn-am-poly-apply')?.classList.toggle('hidden', !isPoly);
+    const applyBtn = $('btn-am-poly-apply');
+    if (applyBtn) {
+      applyBtn.classList.toggle('hidden', !isPoly);
+      const n = amState.drawPolyPts.length;
+      applyBtn.textContent = n > 0 ? `✓ Áp dụng (${n} điểm)` : '✓ Áp dụng vùng';
+    }
     $('btn-am-poly-clear')?.classList.toggle('hidden', !isPoly);
 
     const sel = $('am-draw-zone-select');
@@ -1174,6 +1177,7 @@
 
     if (amState.drawMethod === 'poly') {
       amState.drawPolyPts.push([lat, lng]);
+      updateZoneDrawUi();
       renderZonesLayer();
       return;
     }
@@ -1763,32 +1767,29 @@
   /* ==========================================================================
    * ẢNH ĐỊA ĐIỂM (VỆ TINH TỨC THÌ + TẢI LƯỜI ẢNH THỰC TẾ QUA /api/map/place-photos)
    * ========================================================================== */
-  function getSatelliteTileUrl(lat, lng, zoom = 18) {
-    const latRad = (Number(lat) * Math.PI) / 180;
-    const n = Math.pow(2, zoom);
-    const x = Math.floor(((Number(lng) + 180) / 360) * n);
-    const y = Math.floor(((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n);
-    return `https://mt1.google.com/vt/lyrs=y&hl=vi&x=${x}&y=${y}&z=${zoom}`;
-  }
-
-  function renderPhotoStripInto(container, place, extraPhotos = []) {
+  function renderPhotoStripInto(container, place, realPhotos = [], isLoading = false) {
     if (!container) return;
-    const satUrl = getSatelliteTileUrl(place.lat, place.lng, 18);
-    const allPhotos = [
-      ...extraPhotos.map((ph) => ({
-        url: ph.url,
-        caption: ph.caption || place.ten,
-        tag: ph.source || 'Ảnh',
-      })),
-      {
-        url: satUrl,
-        caption: `Vệ tinh mặt bằng • ${place.ten}`,
-        tag: 'Vệ tinh',
-      },
-    ];
+    if (isLoading) {
+      container.classList.remove('hidden');
+      container.innerHTML = '<span class="am-place-photos-loading">📷 Đang tải ảnh thực tế...</span>';
+      return;
+    }
 
+    const list = (Array.isArray(realPhotos) ? realPhotos : []).map((ph) => ({
+      url: ph.url,
+      caption: ph.caption || place.ten,
+      tag: ph.source || 'Ảnh',
+    }));
+
+    if (!list.length) {
+      container.innerHTML = '';
+      container.classList.add('hidden');
+      return;
+    }
+
+    container.classList.remove('hidden');
     container.innerHTML = '';
-    allPhotos.forEach((item, idx) => {
+    list.forEach((item, idx) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'am-place-thumb';
@@ -1799,11 +1800,14 @@
       const img = btn.querySelector('img');
       img.addEventListener('error', () => {
         btn.remove();
+        if (!container.querySelector('.am-place-thumb')) {
+          container.classList.add('hidden');
+        }
       });
       btn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         openLightbox(
-          allPhotos.map((x, i) => ({ url: x.url, filename: `${place.ten}-${i + 1}.jpg` })),
+          list.map((x, i) => ({ url: x.url, filename: `${place.ten}-${i + 1}.jpg` })),
           idx
         );
       });
@@ -1823,6 +1827,7 @@
       activePhotoFetches += 1;
       const qs = new URLSearchParams({
         name: job.place.ten || '',
+        addr: job.place.dia_chi || '',
         lat: String(job.place.lat),
         lng: String(job.place.lng),
       });
@@ -1836,12 +1841,15 @@
         .then((res) => {
           const photos = Array.isArray(res?.photos) ? res.photos : [];
           placePhotosCache.set(cacheKey, photos);
-          if (job.container.isConnected && photos.length) {
-            renderPhotoStripInto(job.container, job.place, photos);
+          if (job.container.isConnected) {
+            renderPhotoStripInto(job.container, job.place, photos, false);
           }
         })
         .catch(() => {
           placePhotosCache.set(cacheKey, []);
+          if (job.container.isConnected) {
+            renderPhotoStripInto(job.container, job.place, [], false);
+          }
         })
         .finally(() => {
           activePhotoFetches -= 1;
@@ -1945,10 +1953,17 @@
 
       const photoStrip = row.querySelector('.am-place-photos');
       const cached = placePhotosCache.get(String(p.id));
-      renderPhotoStripInto(photoStrip, p, cached || []);
-      if (!cached && photoObserver) {
-        photoStrip._amPlace = p;
-        photoObserver.observe(photoStrip);
+      if (cached) {
+        renderPhotoStripInto(photoStrip, p, cached, false);
+      } else {
+        renderPhotoStripInto(photoStrip, p, [], true);
+        if (photoObserver) {
+          photoStrip._amPlace = p;
+          photoObserver.observe(photoStrip);
+        } else {
+          pendingPhotoQueue.push({ container: photoStrip, place: p });
+          pumpPhotoQueue();
+        }
       }
 
       row.querySelector('button[data-focus]')?.addEventListener('click', () => focusPlaceOnMap(p));
@@ -2255,12 +2270,60 @@
     });
   });
 
-  // Thanh chuyển Xem/chọn <-> Vẽ khối
+  async function createNewZoneAndDraw(askName = true) {
+    const zones = (amState.workspace.zones || []).slice();
+    const nextNum = zones.length + 1;
+    const defaultName = `Khối ${nextNum}`;
+    let finalName = defaultName;
+    if (askName) {
+      const entered = prompt('Đặt tên cho khối khu vực mới:', defaultName);
+      if (!entered || !entered.trim()) return false;
+      finalName = entered.trim().slice(0, 120);
+    }
+
+    const newZone = {
+      id: `zone_${Date.now()}`,
+      so: nextNum,
+      ten: finalName,
+      mau: ZONE_COLORS[(nextNum - 1) % ZONE_COLORS.length],
+      uu_tien: 'B',
+      phu_trach: '',
+      trang_thai: 'chua_trien_khai',
+      ngay_ke_hoach: '',
+      khung_gio: 'Sáng 07:00–09:00',
+      so_to_roi: 0,
+      ghi_chu: '',
+      cells: [],
+    };
+    zones.push(newZone);
+    amState.workspace.zones = zones;
+    if (!zones.some((z) => z.cells?.length)) {
+      const c = getActiveCenters()[0];
+      amState.workspace.zone_origin = { lat: Number(c.lat), lng: Number(c.lng) };
+    }
+    amState.selectedZoneId = newZone.id;
+    amState.drawZoneId = newZone.id;
+    amState.zoneTool = 'draw';
+    amState.drawPolyPts = [];
+    setPickCenterMode(false);
+
+    renderAll();
+    await persistWorkspacePatch({
+      zones: amState.workspace.zones,
+      zone_origin: getZoneOrigin(),
+      zone_grid_m: getZoneGridMeters(),
+    });
+    showToast(`Đang vẽ "${newZone.ten}": chạm lên bản đồ để chấm ô hoặc chuyển sang “⬠ Khoanh vùng”.`);
+    return true;
+  }
+
+  // Thanh chuyển Xem/chọn <-> Vẽ khối (nếu chưa có khối nào -> tự tạo Khối 1 và bật vẽ ngay!)
   document.querySelectorAll('#am-zone-tool-switch .ops-seg-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       const tool = btn.dataset.ztool || 'view';
       if (tool === 'draw' && !(amState.workspace.zones || []).length) {
-        showToast('Hãy bấm “🪄 Chia lại khối” hoặc “✏️ Vẽ khối mới” trước khi vẽ.');
+        amState.drawMethod = 'cell';
+        await createNewZoneAndDraw(false);
         return;
       }
       amState.zoneTool = tool;
@@ -2269,6 +2332,10 @@
       updateZoneDrawUi();
       renderZonesLayer();
     });
+  });
+
+  $('btn-am-draw-add-zone')?.addEventListener('click', async () => {
+    await createNewZoneAndDraw(true);
   });
 
   document.querySelectorAll('#am-draw-method-switch .ops-seg-btn').forEach((btn) => {
@@ -2289,6 +2356,7 @@
   $('btn-am-poly-apply')?.addEventListener('click', applyPolygonToActiveZone);
   $('btn-am-poly-clear')?.addEventListener('click', () => {
     amState.drawPolyPts = [];
+    updateZoneDrawUi();
     renderZonesLayer();
   });
   $('btn-am-zone-draw-done')?.addEventListener('click', () => {
@@ -2324,46 +2392,9 @@
 
   // Nút Vẽ khối mới
   $('btn-am-new-zone')?.addEventListener('click', async () => {
-    const zones = (amState.workspace.zones || []).slice();
-    const nextNum = zones.length + 1;
-    const defaultName = `Khối ${nextNum}`;
-    const name = prompt('Đặt tên cho khối khu vực mới:', defaultName);
-    if (!name || !name.trim()) return;
-
-    const newZone = {
-      id: `zone_${Date.now()}`,
-      so: nextNum,
-      ten: name.trim().slice(0, 120),
-      mau: ZONE_COLORS[(nextNum - 1) % ZONE_COLORS.length],
-      uu_tien: 'B',
-      phu_trach: '',
-      trang_thai: 'chua_trien_khai',
-      ngay_ke_hoach: '',
-      khung_gio: 'Sáng 07:00–09:00',
-      so_to_roi: 0,
-      ghi_chu: '',
-      cells: [],
-    };
-    zones.push(newZone);
-    amState.workspace.zones = zones;
-    if (!zones.some((z) => z.cells?.length)) {
-      const c = getActiveCenters()[0];
-      amState.workspace.zone_origin = { lat: Number(c.lat), lng: Number(c.lng) };
-    }
-    amState.selectedZoneId = newZone.id;
-    amState.drawZoneId = newZone.id;
-    amState.zoneTool = 'draw';
     amState.drawMethod = 'poly';
-    amState.drawPolyPts = [];
-
-    renderAll();
-    await persistWorkspacePatch({
-      zones: amState.workspace.zones,
-      zone_origin: getZoneOrigin(),
-      zone_grid_m: getZoneGridMeters(),
-    });
-    showToast(`Đã tạo "${newZone.ten}". Chạm các điểm trên bản đồ để khoanh vùng rồi bấm “✓ Áp dụng vùng”.`);
-    $('am-map-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const ok = await createNewZoneAndDraw(true);
+    if (ok) $('am-map-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 
   // Copy kế hoạch các khối
@@ -2516,8 +2547,8 @@
   $('btn-am-scan')?.addEventListener('click', runAreaScan);
   $('btn-am-reload')?.addEventListener('click', () => openAreaMap(true));
 
-  document.querySelectorAll('#am-basemap-switch .ops-seg-btn').forEach((btn) => {
-    btn.addEventListener('click', () => applyBasemap(btn.dataset.basemap));
+  $('am-basemap-select')?.addEventListener('change', (e) => {
+    applyBasemap(e.target.value || 'gg-road');
   });
 
   $('btn-am-toggle-route')?.addEventListener('click', () => {

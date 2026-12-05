@@ -2422,21 +2422,21 @@ html[data-theme='dark-neon'] .am-store-chip.active {
   margin-bottom: 12px;
 }
 
-.am-map-card.am-expanded {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  margin: 0;
-  border-radius: 0;
-  display: flex;
-  flex-direction: column;
-  padding-top: calc(10px + env(safe-area-inset-top));
+.am-map-card.am-expanded .am-map-canvas {
+  height: 76vh;
+  min-height: 520px;
 }
 
-.am-map-card.am-expanded .am-map-canvas {
-  flex: 1;
-  height: auto !important;
-  min-height: 360px;
+.am-basemap-select {
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--input-border);
+  background: var(--input-bg);
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
 }
 
 .am-map-toolbar {
@@ -2819,15 +2819,21 @@ html[data-theme='dark-neon'] .am-store-chip.active {
 
 .am-place-thumb {
   position: relative;
-  width: 72px;
-  height: 54px;
-  border-radius: 8px;
+  width: 92px;
+  height: 68px;
+  border-radius: 9px;
   overflow: hidden;
   border: 1px solid var(--border);
   background: var(--surface);
   flex-shrink: 0;
   cursor: pointer;
   padding: 0;
+}
+
+.am-place-photos-loading {
+  font-size: 0.74rem;
+  color: var(--muted);
+  padding: 4px 0;
 }
 
 .am-place-thumb img {
