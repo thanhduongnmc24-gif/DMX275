@@ -662,7 +662,19 @@
 
       <!-- View: Bản đồ khu vực & Quét đối thủ (CHỈ Admin & Quản trị viên) -->
       <section id="view-area-map" class="view-section hidden">
-        <div class="admin-card am-controls-card">
+        <!-- Thanh gọn sau khi đã quét xong (bấm nút để mở lại bảng cài đặt/quét) -->
+        <div id="am-compact-bar" class="admin-card am-compact-bar hidden">
+          <div class="am-compact-info">
+            <div class="am-compact-title" id="am-compact-title">🏪 Siêu thị</div>
+            <div class="am-compact-sub" id="am-compact-sub">Chưa quét khu vực</div>
+          </div>
+          <div class="am-compact-actions">
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-am-open-controls">⚙️ Quét / Đổi vị trí</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-am-quick-rescan">🔄 Quét lại</button>
+          </div>
+        </div>
+
+        <div class="admin-card am-controls-card" id="am-controls-card">
           <div class="admin-card-head">
             <div>
               <h3>🗺️ Bản đồ Khu vực &amp; Quét Đối thủ</h3>
@@ -671,7 +683,8 @@
             <div class="admin-head-btns">
               <button type="button" class="btn btn-ghost btn-sm" id="btn-am-exclusions">🚫 Loại trừ (<span id="am-ex-count">1</span>)</button>
               <button type="button" class="btn btn-ghost btn-sm" id="btn-am-ggkey">🔑 Key GG</button>
-              <button type="button" class="btn btn-ghost btn-sm" id="btn-am-reload">🔄</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-am-reload" title="Tải lại dữ liệu">🔄</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-am-hide-controls" title="Thu gọn bảng quét">▲ Ẩn</button>
             </div>
           </div>
 
@@ -749,14 +762,13 @@
               <label for="am-draw-zone-select">Đang vẽ:</label>
               <select id="am-draw-zone-select"></select>
               <button type="button" class="btn btn-ghost btn-sm" id="btn-am-draw-add-zone" title="Tạo thêm khối mới">＋ Khối</button>
-              <div class="ops-seg-mini" id="am-draw-method-switch">
-                <button type="button" class="ops-seg-btn active" data-dmethod="cell">⬜ Chấm ô</button>
-                <button type="button" class="ops-seg-btn" data-dmethod="poly">⬠ Khoanh vùng</button>
-              </div>
             </div>
             <div class="am-zone-draw-right">
-              <button type="button" class="btn btn-primary btn-sm hidden" id="btn-am-poly-apply">✓ Áp dụng vùng</button>
-              <button type="button" class="btn btn-ghost btn-sm hidden" id="btn-am-poly-clear">↩ Xóa nét</button>
+              <div class="ops-seg-mini" id="am-draw-method-switch">
+                <button type="button" class="ops-seg-btn active" data-dmethod="freehand">✍️ Khoanh tay</button>
+                <button type="button" class="ops-seg-btn" data-dmethod="cell">⬜ Chấm ô</button>
+                <button type="button" class="ops-seg-btn" data-dmethod="pan">✋ Kéo map</button>
+              </div>
               <button type="button" class="btn btn-ghost btn-sm" id="btn-am-zone-draw-done">✕ Xong</button>
             </div>
           </div>

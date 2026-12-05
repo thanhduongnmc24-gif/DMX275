@@ -44,12 +44,14 @@
     detailCat: 'all',
     detailSearch: '',
     hasGoogleKey: false,
+    controlsCollapsed: false,
     // Zone planning state
     zoneTool: 'view', // 'view' | 'draw'
-    drawMethod: 'cell', // 'cell' | 'poly'
+    drawMethod: 'freehand', // 'freehand' | 'cell' | 'pan'
     selectedZoneId: '',
     drawZoneId: '',
-    drawPolyPts: [],
+    isDrawingStroke: false,
+    freehandPts: [],
     zoneSubTab: 'blocks', // 'blocks' | 'pois' | 'staff'
     editingZoneColor: ZONE_COLORS[0],
     workspace: {
@@ -81,6 +83,7 @@
   let statusLayer = null;
   let zonesLayer = null;
   let drawLayer = null;
+  let freehandLine = null;
   const poiMarkersById = new Map();
 
   // Photo cache & lazy-load queue for scanned places
@@ -472,10 +475,13 @@
     if (amState.pickCenterMode) {
       hint.textContent = '🎯 Đang chọn tâm: Chạm vào điểm muốn đặt tâm siêu thị trên bản đồ.';
     } else if (amState.mode === 'zones' && amState.zoneTool === 'draw') {
-      hint.textContent =
-        amState.drawMethod === 'poly'
-          ? '⬠ Chạm các đỉnh để khoanh vùng đa giác -> bấm “✓ Áp dụng vùng” để gán ô vào khối.'
-          : '⬜ Chạm trực tiếp các ô trên bản đồ để thêm/bỏ ô vào khối đang chọn (không chồng lấn).';
+      if (amState.drawMethod === 'freehand') {
+        hint.textContent = '✍️ Dùng ngón tay (hoặc chuột) khoanh trực tiếp trên bản đồ -> thả ra để tạo vùng khối ngay.';
+      } else if (amState.drawMethod === 'pan') {
+        hint.textContent = '✋ Kéo di chuyển bản đồ đến khu vực muốn vẽ rồi bấm lại “✍️ Khoanh tay”.';
+      } else {
+        hint.textContent = '⬜ Chạm trực tiếp từng ô trên bản đồ để thêm/bỏ ô vào khối đang chọn (không chồng lấn).';
+      }
     } else if (amState.mode === 'zones') {
       hint.textContent = 'Chạm vào khối màu để chọn • Kéo ghim 🏪 hoặc bấm “🎯 Đổi tâm” để dời tâm siêu thị.';
     } else if (amState.statusMode) {
@@ -535,11 +541,93 @@
         return;
       }
 
-      // 2. Chế độ vẽ khối khu vực
-      if (amState.mode === 'zones' && amState.zoneTool === 'draw') {
+      // 2. Chế độ chấm ô lưới
+      if (amState.mode === 'zones' && amState.zoneTool === 'draw' && amState.drawMethod === 'cell') {
         handleZoneMapClick(lat, lng);
         return;
       }
+    });
+
+    // Vẽ khoanh vùng bằng tay (Pointer Events hỗ trợ mượt cả cảm ứng iPhone lẫn chuột máy tính)
+    const activePointers = new Set();
+    let lastClientX = 0;
+    let lastClientY = 0;
+
+    const getLatLngFromPointer = (ev) => {
+      const rect = container.getBoundingClientRect();
+      const pt = L.point(ev.clientX - rect.left, ev.clientY - rect.top);
+      return map.containerPointToLatLng(pt);
+    };
+
+    container.addEventListener('pointerdown', (ev) => {
+      activePointers.add(ev.pointerId);
+      if (amState.mode !== 'zones' || amState.zoneTool !== 'draw' || amState.drawMethod !== 'freehand') return;
+      if (activePointers.size > 1 || (ev.pointerType === 'mouse' && ev.button !== 0)) {
+        // Nếu người dùng dùng 2 ngón phóng to/thu nhỏ -> hủy nét vẽ đang dở
+        amState.isDrawingStroke = false;
+        amState.freehandPts = [];
+        drawLayer.clearLayers();
+        freehandLine = null;
+        return;
+      }
+      if (ev.target.closest('.leaflet-control')) return;
+      ev.preventDefault();
+      try { container.setPointerCapture(ev.pointerId); } catch {}
+
+      const ll = getLatLngFromPointer(ev);
+      amState.isDrawingStroke = true;
+      amState.freehandPts = [[ll.lat, ll.lng]];
+      lastClientX = ev.clientX;
+      lastClientY = ev.clientY;
+
+      drawLayer.clearLayers();
+      const activeZ = (amState.workspace.zones || []).find((z) => z.id === amState.drawZoneId);
+      freehandLine = L.polyline(amState.freehandPts, {
+        color: activeZ?.mau || '#facc15',
+        weight: 4,
+        opacity: 0.95,
+        dashArray: '6 4',
+        renderer: canvasRenderer,
+        interactive: false,
+      }).addTo(drawLayer);
+    });
+
+    container.addEventListener('pointermove', (ev) => {
+      if (!amState.isDrawingStroke || activePointers.size > 1) return;
+      ev.preventDefault();
+      const dx = ev.clientX - lastClientX;
+      const dy = ev.clientY - lastClientY;
+      if (dx * dx + dy * dy < 36) return; // Lọc điểm cách tối thiểu 6px cho mượt
+      lastClientX = ev.clientX;
+      lastClientY = ev.clientY;
+      const ll = getLatLngFromPointer(ev);
+      amState.freehandPts.push([ll.lat, ll.lng]);
+      if (freehandLine) {
+        freehandLine.setLatLngs(amState.freehandPts);
+      }
+    });
+
+    const finishFreehandStroke = async (ev) => {
+      activePointers.delete(ev.pointerId);
+      if (!amState.isDrawingStroke) return;
+      amState.isDrawingStroke = false;
+      try { container.releasePointerCapture(ev.pointerId); } catch {}
+      const pts = amState.freehandPts.slice();
+      amState.freehandPts = [];
+      drawLayer.clearLayers();
+      freehandLine = null;
+      if (pts.length >= 2) {
+        await applyFreehandStrokeToActiveZone(pts);
+      }
+    };
+
+    container.addEventListener('pointerup', finishFreehandStroke);
+    container.addEventListener('pointercancel', (ev) => {
+      activePointers.delete(ev.pointerId);
+      amState.isDrawingStroke = false;
+      amState.freehandPts = [];
+      drawLayer.clearLayers();
+      freehandLine = null;
     });
 
     applyBasemap(amState.basemap);
@@ -561,6 +649,7 @@
         amState.checkins = Array.isArray(data.checkins) ? data.checkins : [];
         amState.flyerPlan = data.flyer_plan || null;
         amState.loaded = true;
+        amState.controlsCollapsed = Boolean(amState.workspace.scanned_at);
         if (!amState.selectedZoneId && amState.workspace.zones?.length) {
           amState.selectedZoneId = amState.workspace.zones[0].id;
           amState.drawZoneId = amState.workspace.zones[0].id;
@@ -632,7 +721,7 @@
       $('am-route-card')?.classList.add('hidden');
     } else {
       amState.zoneTool = 'view';
-      amState.drawPolyPts = [];
+      amState.freehandPts = [];
       renderRouteCard();
       renderStatusPanel();
     }
@@ -651,14 +740,15 @@
     document.querySelectorAll('#am-draw-method-switch .ops-seg-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.dmethod === amState.drawMethod);
     });
-    const isPoly = isDrawing && amState.drawMethod === 'poly';
-    const applyBtn = $('btn-am-poly-apply');
-    if (applyBtn) {
-      applyBtn.classList.toggle('hidden', !isPoly);
-      const n = amState.drawPolyPts.length;
-      applyBtn.textContent = n > 0 ? `✓ Áp dụng (${n} điểm)` : '✓ Áp dụng vùng';
+    const isFreehand = isDrawing && amState.drawMethod === 'freehand';
+    $('am-map-canvas')?.classList.toggle('freehand-mode', isFreehand);
+    if (map) {
+      if (isFreehand) {
+        map.dragging.disable();
+      } else {
+        map.dragging.enable();
+      }
     }
-    $('btn-am-poly-clear')?.classList.toggle('hidden', !isPoly);
 
     const sel = $('am-draw-zone-select');
     if (sel) {
@@ -679,8 +769,30 @@
   /* ==========================================================================
    * RENDER TOÀN BỘ GIAO DIỆN & TỪNG LAYER BẢN ĐỒ ĐỘC LẬP (KHÔNG ĐƠ)
    * ========================================================================== */
+  function renderControlsVisibility() {
+    const ws = amState.workspace;
+    const card = $('am-controls-card');
+    const bar = $('am-compact-bar');
+    if (card) card.classList.toggle('hidden', amState.controlsCollapsed);
+    if (bar) bar.classList.toggle('hidden', !amState.controlsCollapsed);
+
+    const c = getActiveCenters()[0] || ws.center || {};
+    const counts = ws.counts || { all: 0, doi_thu: 0 };
+    if ($('am-compact-title')) {
+      $('am-compact-title').textContent = `🏪 ${c.ten || 'Siêu thị'}`;
+    }
+    if ($('am-compact-sub')) {
+      const coordStr = Number.isFinite(Number(c.lat)) ? `${Number(c.lat).toFixed(4)}, ${Number(c.lng).toFixed(4)}` : '';
+      const scanPart = ws.scanned_at
+        ? `${counts.all || 0} điểm (${counts.doi_thu || 0} đối thủ) • BK ${formatDist(ws.radius || 2000)}`
+        : `BK ${formatDist(ws.radius || 2000)} • Chưa quét`;
+      $('am-compact-sub').textContent = coordStr ? `${coordStr} • ${scanPart}` : scanPart;
+    }
+  }
+
   function renderAll() {
     const ws = amState.workspace;
+    renderControlsVisibility();
     if ($('am-radius-input')) $('am-radius-input').value = String(ws.radius || 2000);
     document.querySelectorAll('#am-radius-chips .ops-chip').forEach((btn) => {
       btn.classList.toggle('active', Number(btn.dataset.radius) === Number(ws.radius || 2000));
@@ -984,39 +1096,7 @@
         .addTo(zonesLayer);
     }
 
-    // Vẽ đường đa giác tạm khi đang khoanh vùng
-    if (amState.zoneTool === 'draw' && amState.drawMethod === 'poly' && amState.drawPolyPts.length) {
-      if (amState.drawPolyPts.length >= 3) {
-        L.polygon(amState.drawPolyPts, {
-          color: '#facc15',
-          weight: 2.5,
-          dashArray: '5 5',
-          fillColor: '#facc15',
-          fillOpacity: 0.2,
-          renderer: canvasRenderer,
-          interactive: false,
-        }).addTo(drawLayer);
-      } else if (amState.drawPolyPts.length === 2) {
-        L.polyline(amState.drawPolyPts, {
-          color: '#facc15',
-          weight: 2.5,
-          dashArray: '5 5',
-          renderer: canvasRenderer,
-          interactive: false,
-        }).addTo(drawLayer);
-      }
-      amState.drawPolyPts.forEach((pt, idx) => {
-        L.circleMarker(pt, {
-          radius: 6,
-          color: '#0f172a',
-          weight: 2,
-          fillColor: idx === 0 ? '#22c55e' : '#facc15',
-          fillOpacity: 1,
-          renderer: canvasRenderer,
-          interactive: false,
-        }).addTo(drawLayer);
-      });
-    }
+
   }
 
   function renderMapLayers() {
@@ -1175,12 +1255,7 @@
       return;
     }
 
-    if (amState.drawMethod === 'poly') {
-      amState.drawPolyPts.push([lat, lng]);
-      updateZoneDrawUi();
-      renderZonesLayer();
-      return;
-    }
+
 
     // Chế độ chấm ô lưới (1 ô chỉ thuộc tối đa 1 khối)
     const origin = getZoneOrigin();
@@ -1212,54 +1287,66 @@
     });
   }
 
-  async function applyPolygonToActiveZone() {
-    if (amState.drawPolyPts.length < 3) {
-      showToast('Chạm ít nhất 3 điểm trên bản đồ để tạo vùng khoanh.');
-      return;
-    }
+  async function applyFreehandStrokeToActiveZone(strokePts) {
+    if (!Array.isArray(strokePts) || strokePts.length < 2) return;
     const zones = amState.workspace.zones || [];
     const target = zones.find((z) => z.id === amState.drawZoneId);
     if (!target) return;
 
     const origin = getZoneOrigin();
     const gridMeters = getZoneGridMeters();
-    let minLat = Infinity;
-    let maxLat = -Infinity;
-    let minLng = Infinity;
-    let maxLng = -Infinity;
-    for (const [la, lo] of amState.drawPolyPts) {
-      if (la < minLat) minLat = la;
-      if (la > maxLat) maxLat = la;
-      if (lo < minLng) minLng = lo;
-      if (lo > maxLng) maxLng = lo;
-    }
-
-    const [gx0, gy0] = latLngToCell(minLat, minLng, origin, gridMeters);
-    const [gx1, gy1] = latLngToCell(maxLat, maxLng, origin, gridMeters);
     const addedKeys = new Set();
     const addedCells = [];
+    const addCell = (gx, gy) => {
+      const k = `${gx},${gy}`;
+      if (addedKeys.has(k)) return;
+      addedKeys.add(k);
+      addedCells.push([gx, gy]);
+    };
 
-    for (let gx = Math.min(gx0, gx1) - 1; gx <= Math.max(gx0, gx1) + 1; gx++) {
-      for (let gy = Math.min(gy0, gy1) - 1; gy <= Math.max(gy0, gy1) + 1; gy++) {
-        const [la, lo] = cellCenterLatLng(gx, gy, origin, gridMeters);
-        if (pointInPolygon(la, lo, amState.drawPolyPts)) {
-          const k = `${gx},${gy}`;
-          addedKeys.add(k);
-          addedCells.push([gx, gy]);
+    // 1. Lấy tất cả các ô mà nét vạch đi qua (kể cả khi người dùng chỉ quẹt 1 dải đường)
+    for (let i = 0; i < strokePts.length; i++) {
+      const [la, lo] = strokePts[i];
+      const [gx, gy] = latLngToCell(la, lo, origin, gridMeters);
+      addCell(gx, gy);
+      if (i > 0) {
+        const [pLa, pLo] = strokePts[i - 1];
+        const steps = Math.max(1, Math.ceil(haversineM(pLa, pLo, la, lo) / (gridMeters * 0.45)));
+        for (let s = 1; s < steps; s++) {
+          const t = s / steps;
+          const [igx, igy] = latLngToCell(pLa + (la - pLa) * t, pLo + (lo - pLo) * t, origin, gridMeters);
+          addCell(igx, igy);
         }
       }
     }
 
-    if (!addedCells.length) {
-      // Nếu vùng nhỏ hơn 1 ô -> lấy ô chứa trọng tâm đa giác
-      const cLat = amState.drawPolyPts.reduce((s, p) => s + p[0], 0) / amState.drawPolyPts.length;
-      const cLng = amState.drawPolyPts.reduce((s, p) => s + p[1], 0) / amState.drawPolyPts.length;
-      const [gx, gy] = latLngToCell(cLat, cLng, origin, gridMeters);
-      addedKeys.add(`${gx},${gy}`);
-      addedCells.push([gx, gy]);
+    // 2. Nếu nét khoanh có từ 3 điểm trở lên -> tự khép kín thành vùng và lấy toàn bộ ô bên trong
+    if (strokePts.length >= 3) {
+      let minLat = Infinity;
+      let maxLat = -Infinity;
+      let minLng = Infinity;
+      let maxLng = -Infinity;
+      for (const [la, lo] of strokePts) {
+        if (la < minLat) minLat = la;
+        if (la > maxLat) maxLat = la;
+        if (lo < minLng) minLng = lo;
+        if (lo > maxLng) maxLng = lo;
+      }
+      const [gx0, gy0] = latLngToCell(minLat, minLng, origin, gridMeters);
+      const [gx1, gy1] = latLngToCell(maxLat, maxLng, origin, gridMeters);
+      for (let gx = Math.min(gx0, gx1); gx <= Math.max(gx0, gx1); gx++) {
+        for (let gy = Math.min(gy0, gy1); gy <= Math.max(gy0, gy1); gy++) {
+          const [la, lo] = cellCenterLatLng(gx, gy, origin, gridMeters);
+          if (pointInPolygon(la, lo, strokePts)) {
+            addCell(gx, gy);
+          }
+        }
+      }
     }
 
-    // Gỡ ô trùng khỏi khối khác
+    if (!addedCells.length) return;
+
+    // 3. Gỡ ô trùng khỏi các khối khác để đảm bảo không bao giờ chồng lấn
     zones.forEach((z) => {
       if (z.id !== target.id && Array.isArray(z.cells)) {
         z.cells = z.cells.filter((c) => !addedKeys.has(`${c[0]},${c[1]}`));
@@ -1276,7 +1363,6 @@
       }
     }
 
-    amState.drawPolyPts = [];
     amState.selectedZoneId = target.id;
     renderZonesLayer();
     renderZonesPanel();
@@ -1285,7 +1371,7 @@
       zone_origin: origin,
       zone_grid_m: gridMeters,
     });
-    showToast(`Đã gán ${addedCells.length} ô lưới vào "${target.ten}".`);
+    showToast(`Đã khoanh thêm ${addedCells.length} ô vào "${target.ten}".`);
   }
 
   function openZoneModal(zoneId) {
@@ -1723,8 +1809,10 @@
         }),
       });
       if (res.workspace) amState.workspace = res.workspace;
+      amState.controlsCollapsed = true;
       renderAll();
       fitMapToActiveCenters();
+      setTimeout(() => map && map.invalidateSize(), 120);
       if (Array.isArray(res.warnings) && res.warnings.length) {
         showToast(res.warnings[0]);
       } else {
@@ -2304,7 +2392,7 @@
     amState.selectedZoneId = newZone.id;
     amState.drawZoneId = newZone.id;
     amState.zoneTool = 'draw';
-    amState.drawPolyPts = [];
+    amState.freehandPts = [];
     setPickCenterMode(false);
 
     renderAll();
@@ -2313,7 +2401,7 @@
       zone_origin: getZoneOrigin(),
       zone_grid_m: getZoneGridMeters(),
     });
-    showToast(`Đang vẽ "${newZone.ten}": chạm lên bản đồ để chấm ô hoặc chuyển sang “⬠ Khoanh vùng”.`);
+    showToast(`Đang vẽ "${newZone.ten}": dùng tay khoanh trực tiếp trên bản đồ để tạo vùng khối!`);
     return true;
   }
 
@@ -2322,12 +2410,12 @@
     btn.addEventListener('click', async () => {
       const tool = btn.dataset.ztool || 'view';
       if (tool === 'draw' && !(amState.workspace.zones || []).length) {
-        amState.drawMethod = 'cell';
+        amState.drawMethod = 'freehand';
         await createNewZoneAndDraw(false);
         return;
       }
       amState.zoneTool = tool;
-      amState.drawPolyPts = [];
+      amState.freehandPts = [];
       setPickCenterMode(false);
       updateZoneDrawUi();
       renderZonesLayer();
@@ -2341,7 +2429,7 @@
   document.querySelectorAll('#am-draw-method-switch .ops-seg-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       amState.drawMethod = btn.dataset.dmethod || 'cell';
-      amState.drawPolyPts = [];
+      amState.freehandPts = [];
       updateZoneDrawUi();
       renderZonesLayer();
     });
@@ -2353,15 +2441,22 @@
     renderZonesLayer();
   });
 
-  $('btn-am-poly-apply')?.addEventListener('click', applyPolygonToActiveZone);
-  $('btn-am-poly-clear')?.addEventListener('click', () => {
-    amState.drawPolyPts = [];
-    updateZoneDrawUi();
-    renderZonesLayer();
+  $('btn-am-open-controls')?.addEventListener('click', () => {
+    amState.controlsCollapsed = false;
+    renderControlsVisibility();
+    setTimeout(() => map && map.invalidateSize(), 100);
   });
+
+  $('btn-am-hide-controls')?.addEventListener('click', () => {
+    amState.controlsCollapsed = true;
+    renderControlsVisibility();
+    setTimeout(() => map && map.invalidateSize(), 100);
+  });
+
+  $('btn-am-quick-rescan')?.addEventListener('click', runAreaScan);
   $('btn-am-zone-draw-done')?.addEventListener('click', () => {
     amState.zoneTool = 'view';
-    amState.drawPolyPts = [];
+    amState.freehandPts = [];
     updateZoneDrawUi();
     renderZonesLayer();
   });
@@ -2392,7 +2487,7 @@
 
   // Nút Vẽ khối mới
   $('btn-am-new-zone')?.addEventListener('click', async () => {
-    amState.drawMethod = 'poly';
+    amState.drawMethod = 'freehand';
     const ok = await createNewZoneAndDraw(true);
     if (ok) $('am-map-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
@@ -2454,7 +2549,7 @@
     amState.selectedZoneId = id;
     amState.drawZoneId = id;
     amState.zoneTool = 'draw';
-    amState.drawPolyPts = [];
+    amState.freehandPts = [];
     updateZoneDrawUi();
     renderZonesLayer();
     $('am-map-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });

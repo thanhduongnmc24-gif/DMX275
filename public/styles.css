@@ -3389,3 +3389,49 @@ html[data-theme='dark-neon'] .am-store-chip.active {
   align-items: center;
   gap: 8px;
 }
+
+
+/* Thanh gọn sau khi đã quét xong & chế độ khoanh tay */
+.am-compact-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+
+.am-compact-info {
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
+.am-compact-title {
+  font-weight: 800;
+  font-size: 0.92rem;
+  color: var(--title-color);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.am-compact-sub {
+  font-size: 0.76rem;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.am-compact-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.am-map-canvas.freehand-mode {
+  cursor: crosshair !important;
+  touch-action: none !important;
+  user-select: none;
+  -webkit-user-select: none;
+}
