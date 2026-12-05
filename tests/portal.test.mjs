@@ -38,9 +38,12 @@ import {
   classifyPlace,
   formatOsrmInstructions,
   mergeAndDedupePlaces,
+  extractPlaceNameFromMapUrl,
   parseDirectCoords,
   queryArcGisPlaces,
   queryPhotonOsm,
+  resolveMapLink,
+  sanitizeZones,
   selectOptimalFlyerStops,
 } from '../functions/_lib/area-map.js';
 
@@ -911,4 +914,60 @@ test('Area Map Multi-Source: ArcGIS World Places & Photon OSM parse Vietnamese P
   assert.equal(photon.ok, true);
   assert.ok(photon.items.some((x) => x.ten === 'Chợ Quảng Ngãi' && x.loai === 'cho'));
   assert.equal(photon.items.some((x) => x.ten === 'Trương Quang Trọng'), false);
+});
+
+
+test('Area Map Upgrades: Short Google Maps link resolution, DMS coords & non-overlapping Zone sanitization', async () => {
+  // 1. DMS coords & !2d!3d & Apple Maps
+  const dms = parseDirectCoords(`15°07'34.5"N 108°48'09.9"E`);
+  assert.ok(dms && Math.abs(dms.lat - 15.12625) < 0.001 && Math.abs(dms.lng - 108.80275) < 0.001);
+  assert.deepEqual(parseDirectCoords('https://maps.apple.com/?ll=15.126256,108.80275'), { lat: 15.126256, lng: 108.80275 });
+  assert.equal(
+    extractPlaceNameFromMapUrl('https://www.google.com/maps/place/Si%C3%AAu+th%E1%BB%8B+%C4%90i%E1%BB%87n+M%C3%A1y+Xanh/@15.126256,108.80275,17z'),
+    'Siêu thị Điện Máy Xanh'
+  );
+
+  // 2. Giải mã link rút gọn maps.app.goo.gl qua redirect
+  const fakeRedirectFetch = async (url) => {
+    if (String(url).includes('maps.app.goo.gl')) {
+      return new Response('', {
+        status: 302,
+        headers: {
+          location: 'https://www.google.com/maps/place/%C4%90MX+275+Quang+Trung/@15.126256,108.80275,17z/data=!3d15.126256!4d108.80275',
+        },
+      });
+    }
+    return new Response('', { status: 404 });
+  };
+  const resolved = await resolveMapLink('Siêu thị\nhttps://maps.app.goo.gl/TestDMX275', fakeRedirectFetch);
+  assert.ok(resolved);
+  assert.equal(resolved.lat, 15.126256);
+  assert.equal(resolved.lng, 108.80275);
+  assert.equal(resolved.name, 'ĐMX 275 Quang Trung');
+
+  // 3. Sanitize zones: đảm bảo không có ô lưới nào chồng lấn giữa 2 khối
+  const cleanZones = sanitizeZones([
+    {
+      id: 'z1',
+      ten: 'Khu Nghĩa Lộ',
+      mau: '#EF4444',
+      uu_tien: 'A',
+      phu_trach: 'NV Lệ',
+      trang_thai: 'dang_trien_khai',
+      cells: [[0, 0], [0, 1], [1, 0]],
+    },
+    {
+      id: 'z2',
+      ten: 'Khu Cẩm Thành',
+      mau: '#3B82F6',
+      uu_tien: 'B',
+      phu_trach: 'PG Chi',
+      trang_thai: 'hoan_thanh',
+      cells: [[0, 1], [2, 2]], // [0,1] bị trùng với z1 -> phải tự động loại khỏi z2
+    },
+  ]);
+  assert.equal(cleanZones.length, 2);
+  assert.equal(cleanZones[0].cells.length, 3);
+  assert.deepEqual(cleanZones[1].cells, [[2, 2]]);
+  assert.equal(cleanZones[1].so, 2);
 });

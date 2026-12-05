@@ -5,6 +5,7 @@ import {
   getGooglePlacesApiKey,
   isExcludedPlace,
   loadMapWorkspaceState,
+  sanitizeZones,
   saveGooglePlacesApiKey,
   saveMapWorkspaceState,
 } from '../../_lib/area-map.js';
@@ -96,7 +97,7 @@ export async function onRequestGet(context) {
 /**
  * PUT /api/map/state
  * - CHỈ Admin hoặc Quản trị viên (manager).
- * - Lưu thay đổi siêu thị, tâm quét, bán kính, bộ lọc loại trừ đối thủ, và (tùy chọn) Google Places API Key.
+ * - Lưu thay đổi siêu thị, tâm quét, bán kính, bộ lọc loại trừ đối thủ, quy hoạch khối khu vực, và (tùy chọn) Google Places API Key.
  */
 export async function onRequestPut(context) {
   const { request, env } = context;
@@ -161,6 +162,25 @@ export async function onRequestPut(context) {
   if (Array.isArray(body.excluded_places)) {
     next.excluded_places = body.excluded_places.map(sanitizeExcludedPlace).filter(Boolean).slice(0, 200);
     exclusionsChanged = true;
+  }
+
+  if (Array.isArray(body.zones)) {
+    next.zones = sanitizeZones(body.zones);
+  }
+
+  if (body.zone_origin && typeof body.zone_origin === 'object') {
+    const zLat = Number(body.zone_origin.lat);
+    const zLng = Number(body.zone_origin.lng);
+    if (Number.isFinite(zLat) && Number.isFinite(zLng) && zLat >= -90 && zLat <= 90 && zLng >= -180 && zLng <= 180) {
+      next.zone_origin = { lat: zLat, lng: zLng };
+    }
+  }
+
+  if (body.zone_grid_m !== undefined) {
+    const gm = Number(body.zone_grid_m);
+    if (Number.isFinite(gm)) {
+      next.zone_grid_m = Math.round(Math.max(100, Math.min(800, gm)));
+    }
   }
 
   // Nếu thay đổi danh sách loại trừ -> tự lọc ngay các điểm đang hiển thị

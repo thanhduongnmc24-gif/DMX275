@@ -1,6 +1,7 @@
 /* ============================================================================
- * DMX275 — Bản Đồ Khu Vực & Quét Đối Thủ (CHỈ Admin & Quản trị viên)
- * Sử dụng Leaflet (vendored local) + Google Maps / OSM tiles + Backend /api/map/*
+ * DMX275 — Bản Đồ Khu Vực, Quét Đối Thủ & Quy Hoạch Khối Truyền Thông
+ * (CHỈ Admin & Quản trị viên)
+ * Sử dụng Leaflet (vendored local, Canvas renderer) + Google/OSM tiles + /api/map/*
  * ============================================================================ */
 (function () {
   const core = window.DMX275Core;
@@ -16,12 +17,26 @@
     khac: { label: 'Khác', color: '#7C3AED', code: 'K' },
   };
 
+  const ZONE_COLORS = [
+    '#EF4444', '#84CC16', '#3B82F6', '#D97706', '#EAB308',
+    '#06B6D4', '#EC4899', '#F97316', '#10B981', '#8B5CF6',
+    '#6366F1', '#14B8A6',
+  ];
+
+  const ZONE_STATUS_LABELS = {
+    chua_trien_khai: 'Chưa triển khai',
+    dang_trien_khai: 'Đang triển khai',
+    hoan_thanh: 'Hoàn thành',
+  };
+
   const ROUTE_COLORS = ['#1659e8', '#dc2626', '#0d9488', '#d97706', '#7c3aed', '#db2777'];
 
   const amState = {
     loaded: false,
     scanning: false,
     basemap: localStorage.getItem('dmx275_am_basemap') || 'gg-road',
+    mode: 'scan', // 'scan' | 'zones'
+    pickCenterMode: false,
     showRoute: true,
     statusMode: false,
     expanded: false,
@@ -29,6 +44,14 @@
     detailCat: 'all',
     detailSearch: '',
     hasGoogleKey: false,
+    // Zone planning state
+    zoneTool: 'view', // 'view' | 'draw'
+    drawMethod: 'cell', // 'cell' | 'poly'
+    selectedZoneId: '',
+    drawZoneId: '',
+    drawPolyPts: [],
+    zoneSubTab: 'blocks', // 'blocks' | 'pois' | 'staff'
+    editingZoneColor: ZONE_COLORS[0],
     workspace: {
       center: { lat: 15.126256, lng: 108.80275, ten: 'ĐMX 275 Quang Trung (Quảng Ngãi)' },
       radius: 2000,
@@ -41,18 +64,30 @@
       route: null,
       sources: [],
       scanned_at: 0,
+      zones: [],
+      zone_origin: { lat: 15.126256, lng: 108.80275 },
+      zone_grid_m: 200,
     },
     checkins: [],
     flyerPlan: null,
   };
 
   let map = null;
+  let canvasRenderer = null;
   let tileLayer = null;
   let centersLayer = null;
   let poisLayer = null;
   let routeLayer = null;
   let statusLayer = null;
+  let zonesLayer = null;
+  let drawLayer = null;
   const poiMarkersById = new Map();
+
+  // Photo cache & lazy-load queue for scanned places
+  const placePhotosCache = new Map();
+  let photoObserver = null;
+  let activePhotoFetches = 0;
+  const pendingPhotoQueue = [];
 
   function canAccessMap() {
     return Boolean(state.user && (state.user.role === 'admin' || state.user.role === 'manager'));
@@ -74,6 +109,26 @@
     return `${p} phút`;
   }
 
+  function haversineM(lat1, lng1, lat2, lng2) {
+    const R = 6371000;
+    const toRad = (d) => (d * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLng = toRad(lng2 - lng1);
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+
+  function compassDirectionVi(fromLat, fromLng, toLat, toLng) {
+    const dLat = toLat - fromLat;
+    const dLng = (toLng - fromLng) * Math.cos((fromLat * Math.PI) / 180);
+    if (Math.abs(dLat) < 1e-6 && Math.abs(dLng) < 1e-6) return 'Trung tâm';
+    const deg = ((Math.atan2(dLng, dLat) * 180) / Math.PI + 360) % 360;
+    const dirs = ['Bắc', 'Đông Bắc', 'Đông', 'Đông Nam', 'Nam', 'Tây Nam', 'Tây', 'Tây Bắc'];
+    return dirs[Math.round(deg / 45) % 8];
+  }
+
   function setStatus(text, tone = 'neutral') {
     const el = $('am-status-bar');
     if (!el) return;
@@ -93,8 +148,277 @@
     return [{ lat: 15.126256, lng: 108.80275, ten: 'ĐMX 275 Quang Trung' }];
   }
 
+  function getZoneOrigin() {
+    const ws = amState.workspace;
+    if (ws.zone_origin && Number.isFinite(Number(ws.zone_origin.lat)) && Number.isFinite(Number(ws.zone_origin.lng))) {
+      return { lat: Number(ws.zone_origin.lat), lng: Number(ws.zone_origin.lng) };
+    }
+    const c = getActiveCenters()[0];
+    return { lat: Number(c.lat), lng: Number(c.lng) };
+  }
+
+  function getZoneGridMeters() {
+    return Math.round(Math.max(100, Math.min(800, Number(amState.workspace.zone_grid_m || 200))));
+  }
+
   /* ==========================================================================
-   * KHỞI TẠO BẢN ĐỒ LEAFLET & BASEMAP SWITCHER
+   * TOÁN LƯỚI Ô VUÔNG KHÔNG CHỒNG LẤN (CHO QUY HOẠCH KHỐI KHU VỰC)
+   * ========================================================================== */
+  function gridStepDeg(originLat, gridMeters) {
+    const dLat = gridMeters / 111320;
+    const cosLat = Math.max(0.15, Math.cos((originLat * Math.PI) / 180));
+    const dLng = gridMeters / (111320 * cosLat);
+    return { dLat, dLng };
+  }
+
+  function latLngToCell(lat, lng, origin, gridMeters) {
+    const { dLat, dLng } = gridStepDeg(origin.lat, gridMeters);
+    const gy = Math.floor((lat - origin.lat) / dLat + 0.5);
+    const gx = Math.floor((lng - origin.lng) / dLng + 0.5);
+    return [gx, gy];
+  }
+
+  function cellCenterLatLng(gx, gy, origin, gridMeters) {
+    const { dLat, dLng } = gridStepDeg(origin.lat, gridMeters);
+    return [origin.lat + gy * dLat, origin.lng + gx * dLng];
+  }
+
+  function cellBoundsLatLng(gx, gy, origin, gridMeters) {
+    const { dLat, dLng } = gridStepDeg(origin.lat, gridMeters);
+    const latC = origin.lat + gy * dLat;
+    const lngC = origin.lng + gx * dLng;
+    return [
+      [latC - dLat / 2, lngC - dLng / 2],
+      [latC + dLat / 2, lngC + dLng / 2],
+    ];
+  }
+
+  function pointInPolygon(lat, lng, poly) {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const yi = poly[i][0];
+      const xi = poly[i][1];
+      const yj = poly[j][0];
+      const xj = poly[j][1];
+      const intersect = yi > lat !== yj > lat && lng < ((xj - xi) * (lat - yi)) / (yj - yi + 1e-12) + xi;
+      if (intersect) inside = !inside;
+    }
+    return inside;
+  }
+
+  function buildCellToZoneMap() {
+    const mapObj = new Map();
+    const zones = amState.workspace.zones || [];
+    for (const z of zones) {
+      for (const pair of z.cells || []) {
+        mapObj.set(`${pair[0]},${pair[1]}`, z);
+      }
+    }
+    return mapObj;
+  }
+
+  function findZoneForPlace(place, cellMap, origin, gridMeters) {
+    if (!place || !cellMap.size) return null;
+    const [gx, gy] = latLngToCell(Number(place.lat), Number(place.lng), origin, gridMeters);
+    return cellMap.get(`${gx},${gy}`) || null;
+  }
+
+  function computeZoneStats(zone, places, origin, gridMeters) {
+    const cells = Array.isArray(zone.cells) ? zone.cells : [];
+    const cellSet = new Set(cells.map((c) => `${c[0]},${c[1]}`));
+    const insidePlaces = [];
+    const catCounts = { doi_thu: 0, cho: 0, truong_hoc: 0, he_thong_mwg: 0, khac: 0 };
+
+    for (const p of places || []) {
+      const [gx, gy] = latLngToCell(Number(p.lat), Number(p.lng), origin, gridMeters);
+      if (cellSet.has(`${gx},${gy}`)) {
+        insidePlaces.push(p);
+        if (Object.prototype.hasOwnProperty.call(catCounts, p.loai)) {
+          catCounts[p.loai] += 1;
+        }
+      }
+    }
+
+    const keyPois = insidePlaces.filter((p) => p.loai === 'cho' || p.loai === 'truong_hoc' || p.loai === 'doi_thu');
+    let sumLat = 0;
+    let sumLng = 0;
+    let bestAnchor = null;
+    if (cells.length) {
+      for (const [gx, gy] of cells) {
+        const [la, lo] = cellCenterLatLng(gx, gy, origin, gridMeters);
+        sumLat += la;
+        sumLng += lo;
+      }
+      const avgLat = sumLat / cells.length;
+      const avgLng = sumLng / cells.length;
+      // Chọn ô gần trọng tâm nhất để đặt badge số luôn nằm trong khối
+      let minD = Infinity;
+      for (const [gx, gy] of cells) {
+        const [la, lo] = cellCenterLatLng(gx, gy, origin, gridMeters);
+        const d = (la - avgLat) ** 2 + (lo - avgLng) ** 2;
+        if (d < minD) {
+          minD = d;
+          bestAnchor = [la, lo];
+        }
+      }
+    }
+
+    const center = getActiveCenters()[0];
+    const distM = bestAnchor ? Math.round(haversineM(Number(center.lat), Number(center.lng), bestAnchor[0], bestAnchor[1])) : 0;
+    const dir = bestAnchor ? compassDirectionVi(Number(center.lat), Number(center.lng), bestAnchor[0], bestAnchor[1]) : 'Chưa vẽ';
+    const areaKm2 = (cells.length * gridMeters * gridMeters) / 1_000_000;
+
+    return {
+      insidePlaces,
+      keyPois,
+      catCounts,
+      anchor: bestAnchor,
+      distM,
+      dir,
+      areaKm2,
+    };
+  }
+
+  function autoDivideZones(numZones = 10, gridMeters = 200) {
+    const center = getActiveCenters()[0];
+    const origin = { lat: Number(center.lat), lng: Number(center.lng) };
+    const radius = Number(amState.workspace.radius || 2000);
+    const maxStep = Math.ceil(radius / gridMeters) + 1;
+
+    // 1. Tạo danh sách toàn bộ ô lưới nằm trong vòng bán kính
+    const allCells = [];
+    for (let gx = -maxStep; gx <= maxStep; gx++) {
+      for (let gy = -maxStep; gy <= maxStep; gy++) {
+        const [la, lo] = cellCenterLatLng(gx, gy, origin, gridMeters);
+        if (haversineM(origin.lat, origin.lng, la, lo) <= radius + gridMeters * 0.25) {
+          allCells.push({ gx, gy, la, lo });
+        }
+      }
+    }
+
+    if (!allCells.length) {
+      showToast('Bán kính quá nhỏ để chia ô lưới.');
+      return;
+    }
+
+    const k = Math.max(2, Math.min(numZones, allCells.length, 16));
+
+    // 2. Khởi tạo tâm cụm đều (1 tâm lõi gần siêu thị + k-1 tâm phân bổ theo vòng góc)
+    const centroids = [];
+    if (k >= 5) {
+      centroids.push({ x: 0, y: 0 });
+      const ringCount = k - 1;
+      const ringR = (radius / gridMeters) * 0.62;
+      for (let i = 0; i < ringCount; i++) {
+        const ang = (2 * Math.PI * i) / ringCount - Math.PI / 2;
+        centroids.push({ x: Math.cos(ang) * ringR, y: Math.sin(ang) * ringR });
+      }
+    } else {
+      const ringR = (radius / gridMeters) * 0.52;
+      for (let i = 0; i < k; i++) {
+        const ang = (2 * Math.PI * i) / k - Math.PI / 2;
+        centroids.push({ x: Math.cos(ang) * ringR, y: Math.sin(ang) * ringR });
+      }
+    }
+
+    // 3. K-means nhẹ trên tọa độ ô (10 vòng lặp -> khối gọn, liên thông, không chồng lấn)
+    const assignments = new Array(allCells.length).fill(0);
+    for (let iter = 0; iter < 10; iter++) {
+      for (let i = 0; i < allCells.length; i++) {
+        const c = allCells[i];
+        let best = 0;
+        let bestD = Infinity;
+        for (let j = 0; j < centroids.length; j++) {
+          const dx = c.gx - centroids[j].x;
+          const dy = c.gy - centroids[j].y;
+          const d = dx * dx + dy * dy;
+          if (d < bestD) {
+            bestD = d;
+            best = j;
+          }
+        }
+        assignments[i] = best;
+      }
+
+      const sums = centroids.map(() => ({ x: 0, y: 0, n: 0 }));
+      for (let i = 0; i < allCells.length; i++) {
+        const a = assignments[i];
+        sums[a].x += allCells[i].gx;
+        sums[a].y += allCells[i].gy;
+        sums[a].n += 1;
+      }
+      for (let j = 0; j < centroids.length; j++) {
+        if (sums[j].n > 0) {
+          centroids[j].x = sums[j].x / sums[j].n;
+          centroids[j].y = sums[j].y / sums[j].n;
+        }
+      }
+    }
+
+    // 4. Gom các ô vào từng khối & tự đặt tên theo cứ điểm nổi bật
+    const buckets = Array.from({ length: k }, () => []);
+    for (let i = 0; i < allCells.length; i++) {
+      buckets[assignments[i]].push([allCells[i].gx, allCells[i].gy]);
+    }
+
+    const places = amState.workspace.places || [];
+    const rawZones = buckets
+      .filter((cells) => cells.length > 0)
+      .map((cells, idx) => {
+        const tempZone = { cells };
+        const st = computeZoneStats(tempZone, places, origin, gridMeters);
+        const topPoi =
+          st.insidePlaces.find((p) => p.loai === 'cho') ||
+          st.insidePlaces.find((p) => p.loai === 'truong_hoc') ||
+          st.insidePlaces.find((p) => p.loai === 'doi_thu') ||
+          st.insidePlaces[0];
+        const autoName = topPoi
+          ? `Khu ${topPoi.ten.slice(0, 34)}`
+          : `Khối ${idx + 1} · Hướng ${st.dir}`;
+        const score = st.catCounts.cho * 4 + st.catCounts.truong_hoc * 3 + st.catCounts.doi_thu * 2 + st.insidePlaces.length * 0.5;
+        return {
+          id: `zone_${Date.now()}_${idx + 1}`,
+          so: idx + 1,
+          ten: autoName,
+          mau: ZONE_COLORS[idx % ZONE_COLORS.length],
+          uu_tien: 'B',
+          phu_trach: '',
+          trang_thai: 'chua_trien_khai',
+          ngay_ke_hoach: '',
+          khung_gio: 'Sáng 07:00–09:00',
+          so_to_roi: 0,
+          ghi_chu: '',
+          cells,
+          _score: score,
+        };
+      });
+
+    // Sắp xếp theo độ nóng để gán mức ưu tiên A / B / C tự động
+    const ranked = rawZones.slice().sort((a, b) => b._score - a._score);
+    const aCut = Math.max(1, Math.round(ranked.length * 0.3));
+    const bCut = Math.max(aCut + 1, Math.round(ranked.length * 0.7));
+    ranked.forEach((z, rankIdx) => {
+      z.uu_tien = rankIdx < aCut ? 'A' : rankIdx < bCut ? 'B' : 'C';
+    });
+
+    const finalZones = rawZones.map(({ _score, ...z }, idx) => ({ ...z, so: idx + 1 }));
+    amState.workspace.zones = finalZones;
+    amState.workspace.zone_origin = origin;
+    amState.workspace.zone_grid_m = gridMeters;
+    amState.selectedZoneId = finalZones[0]?.id || '';
+    amState.drawZoneId = finalZones[0]?.id || '';
+
+    renderAll();
+    persistWorkspacePatch({
+      zones: finalZones,
+      zone_origin: origin,
+      zone_grid_m: gridMeters,
+    });
+    showToast(`Đã chia tự động thành ${finalZones.length} khối truyền thông không chồng lấn!`);
+  }
+
+  /* ==========================================================================
+   * KHỞI TẠO BẢN ĐỒ LEAFLET (CANVAS RENDERER CHỐNG ĐƠ) & BASEMAP SWITCHER
    * ========================================================================== */
   function createTileLayer(kind) {
     if (kind === 'gg-sat') {
@@ -132,43 +456,92 @@
     tileLayer.addTo(map);
   }
 
+  function setPickCenterMode(enabled) {
+    amState.pickCenterMode = Boolean(enabled);
+    $('btn-am-pick-center')?.classList.toggle('active', amState.pickCenterMode);
+    $('am-map-canvas')?.classList.toggle('pick-mode', amState.pickCenterMode);
+    if (amState.pickCenterMode) {
+      amState.zoneTool = 'view';
+      updateZoneDrawUi();
+      setStatus('🎯 Chạm vào bất kỳ vị trí nào trên bản đồ để đặt tâm quét mới (hoặc kéo trực tiếp ghim 🏪).', 'warn');
+    }
+    updateMapHint();
+  }
+
+  function updateMapHint() {
+    const hint = $('am-map-hint');
+    if (!hint) return;
+    if (amState.pickCenterMode) {
+      hint.textContent = '🎯 Đang chọn tâm: Chạm vào điểm muốn đặt tâm siêu thị trên bản đồ.';
+    } else if (amState.mode === 'zones' && amState.zoneTool === 'draw') {
+      hint.textContent =
+        amState.drawMethod === 'poly'
+          ? '⬠ Chạm các đỉnh để khoanh vùng đa giác -> bấm “✓ Áp dụng vùng” để gán ô vào khối.'
+          : '⬜ Chạm trực tiếp các ô trên bản đồ để thêm/bỏ ô vào khối đang chọn (không chồng lấn).';
+    } else if (amState.mode === 'zones') {
+      hint.textContent = 'Chạm vào khối màu để chọn • Kéo ghim 🏪 hoặc bấm “🎯 Đổi tâm” để dời tâm siêu thị.';
+    } else if (amState.statusMode) {
+      hint.textContent = 'Chế độ Trạng thái phát: Hiển thị các tuyến tờ rơi & ghim check-in GPS thực tế (chạm ghim để xem ảnh).';
+    } else {
+      hint.textContent = 'Kéo thả ghim 🏪 hoặc bấm “🎯 Đổi tâm” để dời điểm quét • Chạm vào ghim địa điểm để xem chi tiết';
+    }
+  }
+
+  async function moveCenterTo(lat, lng, labelText = '') {
+    const cleanLat = Number(Number(lat).toFixed(6));
+    const cleanLng = Number(Number(lng).toFixed(6));
+    const ten = labelText || `Điểm quét (${cleanLat.toFixed(4)}, ${cleanLng.toFixed(4)})`;
+    amState.workspace.center = { lat: cleanLat, lng: cleanLng, ten };
+    amState.workspace.selected_store_ids = [];
+    renderStoresChips();
+    renderCentersLayer();
+    setStatus(`📍 Đã chuyển tâm quét đến: ${ten} (${cleanLat.toFixed(5)}, ${cleanLng.toFixed(5)}). Bấm “🔍 Quét khu vực” để quét.`, 'ok');
+    await persistWorkspacePatch({
+      center: amState.workspace.center,
+      selected_store_ids: [],
+    });
+  }
+
   function ensureMapInit() {
     if (map || typeof window.L === 'undefined') return;
     const container = $('am-map-canvas');
     if (!container) return;
 
     const c = amState.workspace.center || { lat: 15.126256, lng: 108.80275 };
+    canvasRenderer = L.canvas({ padding: 0.5 });
     map = L.map(container, {
       center: [Number(c.lat), Number(c.lng)],
       zoom: 14,
       zoomControl: true,
+      preferCanvas: true,
     });
 
     tileLayer = createTileLayer(amState.basemap);
     tileLayer.addTo(map);
 
+    zonesLayer = L.layerGroup().addTo(map);
+    drawLayer = L.layerGroup().addTo(map);
     centersLayer = L.layerGroup().addTo(map);
     poisLayer = L.layerGroup().addTo(map);
     routeLayer = L.layerGroup().addTo(map);
     statusLayer = L.layerGroup().addTo(map);
 
     map.on('click', async (ev) => {
-      if (amState.statusMode) return;
       const lat = Number(ev.latlng.lat.toFixed(6));
       const lng = Number(ev.latlng.lng.toFixed(6));
-      amState.workspace.center = {
-        lat,
-        lng,
-        ten: `Điểm ghim (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
-      };
-      amState.workspace.selected_store_ids = [];
-      renderStoresChips();
-      renderMapLayers();
-      setStatus(`📍 Đã đặt tâm mới tại ${lat.toFixed(5)}, ${lng.toFixed(5)}. Bấm “🔍 Quét khu vực” để quét.`, 'warn');
-      await persistWorkspacePatch({
-        center: amState.workspace.center,
-        selected_store_ids: [],
-      });
+
+      // 1. Chế độ chọn tâm quét mới
+      if (amState.pickCenterMode) {
+        setPickCenterMode(false);
+        await moveCenterTo(lat, lng);
+        return;
+      }
+
+      // 2. Chế độ vẽ khối khu vực
+      if (amState.mode === 'zones' && amState.zoneTool === 'draw') {
+        handleZoneMapClick(lat, lng);
+        return;
+      }
     });
 
     applyBasemap(amState.basemap);
@@ -190,6 +563,10 @@
         amState.checkins = Array.isArray(data.checkins) ? data.checkins : [];
         amState.flyerPlan = data.flyer_plan || null;
         amState.loaded = true;
+        if (!amState.selectedZoneId && amState.workspace.zones?.length) {
+          amState.selectedZoneId = amState.workspace.zones[0].id;
+          amState.drawZoneId = amState.workspace.zones[0].id;
+        }
         renderAll();
         fitMapToActiveCenters();
       } catch (err) {
@@ -235,7 +612,69 @@
   }
 
   /* ==========================================================================
-   * RENDER TOÀN BỘ GIAO DIỆN & BẢN ĐỒ
+   * CHUYỂN CHẾ ĐỘ: TỔNG QUAN & QUÉT | QUY HOẠCH KHỐI
+   * ========================================================================== */
+  function applyModeUi() {
+    const isZones = amState.mode === 'zones';
+    document.querySelectorAll('#am-mode-tabs .am-mode-tab').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.mode === amState.mode);
+    });
+
+    $('btn-am-toggle-route')?.classList.toggle('hidden', isZones);
+    $('btn-am-toggle-status')?.classList.toggle('hidden', isZones);
+    $('am-zone-tool-switch')?.classList.toggle('hidden', !isZones);
+
+    $('am-legend-poi')?.classList.toggle('hidden', isZones);
+    $('am-legend-zones')?.classList.toggle('hidden', !isZones);
+
+    $('am-kpi-grid')?.classList.toggle('hidden', isZones);
+    $('am-zones-panel')?.classList.toggle('hidden', !isZones);
+    if (isZones) {
+      $('am-status-panel')?.classList.add('hidden');
+      $('am-route-card')?.classList.add('hidden');
+    } else {
+      amState.zoneTool = 'view';
+      amState.drawPolyPts = [];
+      renderRouteCard();
+      renderStatusPanel();
+    }
+
+    updateZoneDrawUi();
+    updateMapHint();
+  }
+
+  function updateZoneDrawUi() {
+    const isDrawing = amState.mode === 'zones' && amState.zoneTool === 'draw';
+    document.querySelectorAll('#am-zone-tool-switch .ops-seg-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.ztool === amState.zoneTool);
+    });
+    $('am-zone-draw-bar')?.classList.toggle('hidden', !isDrawing);
+
+    document.querySelectorAll('#am-draw-method-switch .ops-seg-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.dmethod === amState.drawMethod);
+    });
+    const isPoly = isDrawing && amState.drawMethod === 'poly';
+    $('btn-am-poly-apply')?.classList.toggle('hidden', !isPoly);
+    $('btn-am-poly-clear')?.classList.toggle('hidden', !isPoly);
+
+    const sel = $('am-draw-zone-select');
+    if (sel) {
+      const zones = amState.workspace.zones || [];
+      sel.innerHTML = zones.length
+        ? zones.map((z) => `<option value="${escapeHtml(z.id)}">${z.so}. ${escapeHtml(z.ten)}</option>`).join('')
+        : '<option value="">(Chưa có khối)</option>';
+      if (amState.drawZoneId && zones.some((z) => z.id === amState.drawZoneId)) {
+        sel.value = amState.drawZoneId;
+      } else if (zones.length) {
+        amState.drawZoneId = zones[0].id;
+        sel.value = amState.drawZoneId;
+      }
+    }
+    updateMapHint();
+  }
+
+  /* ==========================================================================
+   * RENDER TOÀN BỘ GIAO DIỆN & TỪNG LAYER BẢN ĐỒ ĐỘC LẬP (KHÔNG ĐƠ)
    * ========================================================================== */
   function renderAll() {
     const ws = amState.workspace;
@@ -258,6 +697,9 @@
       if (el) el.textContent = String(counts[key] || 0);
     }
 
+    const zoneCount = Array.isArray(ws.zones) ? ws.zones.length : 0;
+    if ($('am-zone-tab-cnt')) $('am-zone-tab-cnt').textContent = String(zoneCount);
+
     if (ws.scanned_at) {
       const srcStr = ws.sources?.length ? ws.sources.join(' + ') : 'OpenStreetMap';
       const who = ws.updated_by_name ? ` • ${ws.updated_by_name}` : '';
@@ -267,15 +709,20 @@
       );
     } else {
       setStatus(
-        `📍 Tâm hiện tại: ${ws.center?.ten || 'Siêu thị'} • Bán kính ${formatDist(ws.radius || 2000)}. Bấm “🔍 Quét khu vực” để bắt đầu.`,
+        `📍 Tâm hiện tại: ${ws.center?.ten || 'Siêu thị'} • Bán kính ${formatDist(ws.radius || 2000)}. Dán link Maps hoặc kéo ghim 🏪 để chỉnh tâm.`,
         'neutral'
       );
     }
 
+    applyModeUi();
     renderStoresChips();
     renderMapLayers();
-    renderRouteCard();
-    renderStatusPanel();
+    if (amState.mode === 'zones') {
+      renderZonesPanel();
+    } else {
+      renderRouteCard();
+      renderStatusPanel();
+    }
   }
 
   function renderStoresChips() {
@@ -294,7 +741,7 @@
     }
 
     if (!stores.length) {
-      wrap.innerHTML = '<span class="muted" style="font-size:0.8rem">Chưa có siêu thị lưu sẵn. Tìm địa chỉ rồi bấm “＋ Lưu ST”.</span>';
+      wrap.innerHTML = '<span class="muted" style="font-size:0.8rem">Chưa có siêu thị lưu sẵn. Dán link Maps hoặc tìm địa chỉ rồi bấm “＋ Lưu ST”.</span>';
       return;
     }
 
@@ -321,7 +768,7 @@
         amState.workspace.saved_stores = nextStores;
         amState.workspace.selected_store_ids = nextSel;
         renderStoresChips();
-        renderMapLayers();
+        renderCentersLayer();
         await persistWorkspacePatch({ saved_stores: nextStores, selected_store_ids: nextSel });
       });
       chip.appendChild(delBtn);
@@ -340,7 +787,7 @@
         }
         amState.workspace.selected_store_ids = Array.from(curSel);
         renderStoresChips();
-        renderMapLayers();
+        renderCentersLayer();
         fitMapToActiveCenters();
         await persistWorkspacePatch({
           center: amState.workspace.center,
@@ -378,71 +825,241 @@
     return div;
   }
 
-  function renderMapLayers() {
-    if (!map) return;
+  function renderCentersLayer() {
+    if (!map || !centersLayer) return;
     centersLayer.clearLayers();
-    poisLayer.clearLayers();
-    routeLayer.clearLayers();
-    statusLayer.clearLayers();
-    poiMarkersById.clear();
 
     const ws = amState.workspace;
     const radius = Number(ws.radius || 2000);
     const centers = getActiveCenters();
+    const isSingle = centers.length === 1;
 
-    // 1. Vẽ vòng bán kính & ghim tâm siêu thị
     for (const c of centers) {
-      L.circle([Number(c.lat), Number(c.lng)], {
+      const circle = L.circle([Number(c.lat), Number(c.lng)], {
         radius,
         color: '#1659e8',
         weight: 2,
         dashArray: '6 6',
         fillColor: '#1659e8',
-        fillOpacity: 0.08,
+        fillOpacity: amState.mode === 'zones' ? 0.03 : 0.08,
+        renderer: canvasRenderer,
+        interactive: false,
       }).addTo(centersLayer);
 
       const centerIcon = L.divIcon({
         className: '',
-        html: '<div class="am-pin-center">🏪</div>',
-        iconSize: [30, 30],
-        iconAnchor: [15, 15],
+        html: '<div class="am-pin-center" title="Kéo để dời vị trí tâm quét">🏪</div>',
+        iconSize: [32, 32],
+        iconAnchor: [16, 16],
       });
-      L.marker([Number(c.lat), Number(c.lng)], { icon: centerIcon, zIndexOffset: 500 })
+
+      const marker = L.marker([Number(c.lat), Number(c.lng)], {
+        icon: centerIcon,
+        zIndexOffset: 600,
+        draggable: isSingle,
+      })
         .bindPopup(
           `<div class="am-popup"><div class="am-popup-title">🏪 ${escapeHtml(c.ten || 'Tâm quét')}</div>` +
-            `<div class="am-popup-meta">Tọa độ: ${Number(c.lat).toFixed(5)}, ${Number(c.lng).toFixed(5)}<br/>Bán kính quét: ${escapeHtml(formatDist(radius))}</div></div>`
+            `<div class="am-popup-meta">Tọa độ: ${Number(c.lat).toFixed(5)}, ${Number(c.lng).toFixed(5)}<br/>Bán kính quét: ${escapeHtml(formatDist(radius))}` +
+            (isSingle ? '<br/><em>Mẹo: Kéo thả ghim 🏪 này để dời điểm quét</em>' : '') +
+            `</div></div>`
         )
         .addTo(centersLayer);
+
+      if (isSingle) {
+        marker.on('drag', (ev) => {
+          circle.setLatLng(ev.target.getLatLng());
+        });
+        marker.on('dragend', async (ev) => {
+          const pos = ev.target.getLatLng();
+          await moveCenterTo(pos.lat, pos.lng);
+        });
+      }
+    }
+  }
+
+  function renderZonesLayer() {
+    if (!map || !zonesLayer) return;
+    zonesLayer.clearLayers();
+    drawLayer.clearLayers();
+
+    if (amState.mode !== 'zones') return;
+
+    const zones = amState.workspace.zones || [];
+    const origin = getZoneOrigin();
+    const gridMeters = getZoneGridMeters();
+    const places = amState.workspace.places || [];
+    const { dLat, dLng } = gridStepDeg(origin.lat, gridMeters);
+
+    zones.forEach((z) => {
+      const cells = Array.isArray(z.cells) ? z.cells : [];
+      if (!cells.length) return;
+      const isSelected = z.id === amState.selectedZoneId;
+      const cellSet = new Set(cells.map((c) => `${c[0]},${c[1]}`));
+
+      // Vẽ từng ô màu mờ trên Canvas (không có đường viền trong để nhìn gọn như ảnh mẫu)
+      const borderSegments = [];
+      for (const [gx, gy] of cells) {
+        const latC = origin.lat + gy * dLat;
+        const lngC = origin.lng + gx * dLng;
+        const sLat = latC - dLat / 2;
+        const nLat = latC + dLat / 2;
+        const wLng = lngC - dLng / 2;
+        const eLng = lngC + dLng / 2;
+
+        const rect = L.rectangle(
+          [
+            [sLat, wLng],
+            [nLat, eLng],
+          ],
+          {
+            stroke: false,
+            fillColor: z.mau,
+            fillOpacity: isSelected ? 0.42 : 0.25,
+            renderer: canvasRenderer,
+            interactive: amState.zoneTool === 'view',
+          }
+        );
+
+        if (amState.zoneTool === 'view') {
+          rect.on('click', () => selectZone(z.id, false));
+        }
+        rect.addTo(zonesLayer);
+
+        // Chỉ vẽ cạnh ngoài (outer contour) nơi tiếp giáp ô không thuộc cùng khối
+        if (!cellSet.has(`${gx},${gy + 1}`)) borderSegments.push([[nLat, wLng], [nLat, eLng]]);
+        if (!cellSet.has(`${gx},${gy - 1}`)) borderSegments.push([[sLat, wLng], [sLat, eLng]]);
+        if (!cellSet.has(`${gx - 1},${gy}`)) borderSegments.push([[sLat, wLng], [nLat, wLng]]);
+        if (!cellSet.has(`${gx + 1},${gy}`)) borderSegments.push([[sLat, eLng], [nLat, eLng]]);
+      }
+
+      if (borderSegments.length) {
+        L.polyline(borderSegments, {
+          color: isSelected ? '#facc15' : z.mau,
+          weight: isSelected ? 3.2 : 2,
+          opacity: 0.95,
+          renderer: canvasRenderer,
+          interactive: false,
+        }).addTo(zonesLayer);
+      }
+
+      // Badge số khối ngay trọng tâm
+      const st = computeZoneStats(z, places, origin, gridMeters);
+      if (st.anchor) {
+        const icon = L.divIcon({
+          className: '',
+          html: `<div class="am-pin-zone${isSelected ? ' selected' : ''}" style="background:${escapeHtml(z.mau)}">${z.so}</div>`,
+          iconSize: [28, 28],
+          iconAnchor: [14, 14],
+        });
+        const badge = L.marker(st.anchor, {
+          icon,
+          zIndexOffset: isSelected ? 520 : 420,
+          interactive: amState.zoneTool === 'view',
+        });
+        if (amState.zoneTool === 'view') {
+          badge.on('click', () => selectZone(z.id, false));
+        }
+        badge.addTo(zonesLayer);
+      }
+    });
+
+    // Vẽ chấm nhỏ cho các cứ điểm (chợ, trường, đối thủ) khi đang ở chế độ Quy hoạch
+    for (const p of places) {
+      if (p.loai === 'he_thong_mwg') continue;
+      const meta = CAT_META[p.loai] || CAT_META.khac;
+      L.circleMarker([Number(p.lat), Number(p.lng)], {
+        radius: p.loai === 'cho' || p.loai === 'truong_hoc' ? 5 : 4,
+        color: '#ffffff',
+        weight: 1.5,
+        fillColor: meta.color,
+        fillOpacity: 0.92,
+        renderer: canvasRenderer,
+        interactive: amState.zoneTool === 'view',
+      })
+        .bindPopup(() => makePlacePopupNode(p))
+        .addTo(zonesLayer);
     }
 
-    // 2. Chế độ TRẠNG THÁI PHÁT TỜ RƠI (hiển thị tuyến + check-in GPS thực tế)
-    if (amState.statusMode) {
-      const hint = $('am-map-hint');
-      if (hint) hint.textContent = 'Chế độ Trạng thái phát: Hiển thị các tuyến tờ rơi & ghim check-in GPS thực tế (chạm ghim để xem ảnh).';
+    // Vẽ đường đa giác tạm khi đang khoanh vùng
+    if (amState.zoneTool === 'draw' && amState.drawMethod === 'poly' && amState.drawPolyPts.length) {
+      if (amState.drawPolyPts.length >= 3) {
+        L.polygon(amState.drawPolyPts, {
+          color: '#facc15',
+          weight: 2.5,
+          dashArray: '5 5',
+          fillColor: '#facc15',
+          fillOpacity: 0.2,
+          renderer: canvasRenderer,
+          interactive: false,
+        }).addTo(drawLayer);
+      } else if (amState.drawPolyPts.length === 2) {
+        L.polyline(amState.drawPolyPts, {
+          color: '#facc15',
+          weight: 2.5,
+          dashArray: '5 5',
+          renderer: canvasRenderer,
+          interactive: false,
+        }).addTo(drawLayer);
+      }
+      amState.drawPolyPts.forEach((pt, idx) => {
+        L.circleMarker(pt, {
+          radius: 6,
+          color: '#0f172a',
+          weight: 2,
+          fillColor: idx === 0 ? '#22c55e' : '#facc15',
+          fillOpacity: 1,
+          renderer: canvasRenderer,
+          interactive: false,
+        }).addTo(drawLayer);
+      });
+    }
+  }
 
-      // Vẽ tuyến phân công từ flyer_plan nếu có
+  function renderMapLayers() {
+    if (!map) return;
+    renderCentersLayer();
+    poisLayer.clearLayers();
+    routeLayer.clearLayers();
+    statusLayer.clearLayers();
+    zonesLayer.clearLayers();
+    drawLayer.clearLayers();
+    poiMarkersById.clear();
+
+    if (amState.mode === 'zones') {
+      renderZonesLayer();
+      return;
+    }
+
+    const ws = amState.workspace;
+
+    // 1. Chế độ TRẠNG THÁI PHÁT TỜ RƠI (tuyến + check-in GPS thực tế)
+    if (amState.statusMode) {
+      updateMapHint();
       const cacTuyen = Array.isArray(amState.flyerPlan?.cacTuyen) ? amState.flyerPlan.cacTuyen : [];
       cacTuyen.forEach((t, idx) => {
-        const coords = Array.isArray(t.toaDoDuongThucTe) && t.toaDoDuongThucTe.length >= 2
-          ? t.toaDoDuongThucTe
-          : Array.isArray(t.cacToaDo) ? t.cacToaDo : [];
+        const coords =
+          Array.isArray(t.toaDoDuongThucTe) && t.toaDoDuongThucTe.length >= 2
+            ? t.toaDoDuongThucTe
+            : Array.isArray(t.cacToaDo)
+              ? t.cacToaDo
+              : [];
         if (coords.length >= 2) {
           L.polyline(coords, {
             color: ROUTE_COLORS[idx % ROUTE_COLORS.length],
             weight: 4,
             opacity: 0.85,
+            renderer: canvasRenderer,
           })
             .bindPopup(`<div class="am-popup"><div class="am-popup-title">🛣️ ${escapeHtml(t.ten || `Tuyến ${idx + 1}`)}</div></div>`)
             .addTo(statusLayer);
         }
       });
 
-      // Nếu chưa có flyer_plan, vẽ tuyến tối ưu hiện tại
       if (!cacTuyen.length && ws.route?.toa_do_duong_di?.length >= 2) {
-        L.polyline(ws.route.toa_do_duong_di, { color: '#1659e8', weight: 4, opacity: 0.75 }).addTo(statusLayer);
+        L.polyline(ws.route.toa_do_duong_di, { color: '#1659e8', weight: 4, opacity: 0.75, renderer: canvasRenderer }).addTo(statusLayer);
       }
 
-      // Vẽ các điểm Check-in GPS thực tế
       const visibleCheckins = getFilteredCheckins();
       visibleCheckins.forEach((ci) => {
         const isNV = ci.nhom === 'NV';
@@ -479,10 +1096,9 @@
       return;
     }
 
-    const hint = $('am-map-hint');
-    if (hint) hint.textContent = 'Chạm vào bản đồ để đặt tâm quét mới • Chạm vào ghim để xem chi tiết & loại trừ đối thủ';
+    updateMapHint();
 
-    // 3. Chế độ POI chuẩn: vẽ tất cả địa điểm quét được
+    // 2. Chế độ POI chuẩn
     const places = Array.isArray(ws.places) ? ws.places : [];
     for (const p of places) {
       const meta = CAT_META[p.loai] || CAT_META.khac;
@@ -498,19 +1114,21 @@
       poiMarkersById.set(String(p.id), marker);
     }
 
-    // 4. Vẽ Tuyến Phát Tờ Rơi Tối Ưu (khi đang bật)
+    // 3. Tuyến Phát Tờ Rơi Tối Ưu
     const route = ws.route;
     if (amState.showRoute && route && Array.isArray(route.toa_do_duong_di) && route.toa_do_duong_di.length >= 2) {
       L.polyline(route.toa_do_duong_di, {
         color: '#0f172a',
         weight: 6,
         opacity: 0.4,
+        renderer: canvasRenderer,
       }).addTo(routeLayer);
       L.polyline(route.toa_do_duong_di, {
         color: '#1659e8',
         weight: 3.5,
         opacity: 0.95,
         dashArray: route.la_duong_thuc_te ? null : '8 6',
+        renderer: canvasRenderer,
       }).addTo(routeLayer);
 
       const stops = Array.isArray(route.cac_diem_dung) ? route.cac_diem_dung : [];
@@ -526,6 +1144,379 @@
           .addTo(routeLayer);
       });
     }
+  }
+
+  /* ==========================================================================
+   * QUY HOẠCH KHỐI KHU VỰC: VẼ, CHỌN, SỬA TÊN & LÊN KẾ HOẠCH
+   * ========================================================================== */
+  function selectZone(zoneId, panToZone = true) {
+    amState.selectedZoneId = zoneId;
+    renderZonesLayer();
+    renderZonesPanel();
+    if (panToZone && map) {
+      const z = (amState.workspace.zones || []).find((x) => x.id === zoneId);
+      if (z && z.cells?.length) {
+        const st = computeZoneStats(z, amState.workspace.places, getZoneOrigin(), getZoneGridMeters());
+        if (st.anchor) {
+          map.panTo(st.anchor, { animate: true });
+        }
+      }
+    }
+  }
+
+  async function handleZoneMapClick(lat, lng) {
+    const zones = amState.workspace.zones || [];
+    let target = zones.find((z) => z.id === amState.drawZoneId);
+    if (!target) {
+      showToast('Hãy tạo ít nhất 1 khối trước khi vẽ.');
+      return;
+    }
+
+    if (amState.drawMethod === 'poly') {
+      amState.drawPolyPts.push([lat, lng]);
+      renderZonesLayer();
+      return;
+    }
+
+    // Chế độ chấm ô lưới (1 ô chỉ thuộc tối đa 1 khối)
+    const origin = getZoneOrigin();
+    const gridMeters = getZoneGridMeters();
+    const [gx, gy] = latLngToCell(lat, lng, origin, gridMeters);
+    const key = `${gx},${gy}`;
+
+    const alreadyInTarget = (target.cells || []).some((c) => c[0] === gx && c[1] === gy);
+    if (alreadyInTarget) {
+      target.cells = target.cells.filter((c) => !(c[0] === gx && c[1] === gy));
+    } else {
+      // Gỡ ô này khỏi các khối khác nếu có -> đảm bảo không bao giờ chồng lấn
+      zones.forEach((z) => {
+        if (z.id !== target.id && Array.isArray(z.cells)) {
+          z.cells = z.cells.filter((c) => `${c[0]},${c[1]}` !== key);
+        }
+      });
+      if (!Array.isArray(target.cells)) target.cells = [];
+      target.cells.push([gx, gy]);
+    }
+
+    amState.selectedZoneId = target.id;
+    renderZonesLayer();
+    renderZonesPanel();
+    await persistWorkspacePatch({
+      zones: amState.workspace.zones,
+      zone_origin: origin,
+      zone_grid_m: gridMeters,
+    });
+  }
+
+  async function applyPolygonToActiveZone() {
+    if (amState.drawPolyPts.length < 3) {
+      showToast('Chạm ít nhất 3 điểm trên bản đồ để tạo vùng khoanh.');
+      return;
+    }
+    const zones = amState.workspace.zones || [];
+    const target = zones.find((z) => z.id === amState.drawZoneId);
+    if (!target) return;
+
+    const origin = getZoneOrigin();
+    const gridMeters = getZoneGridMeters();
+    let minLat = Infinity;
+    let maxLat = -Infinity;
+    let minLng = Infinity;
+    let maxLng = -Infinity;
+    for (const [la, lo] of amState.drawPolyPts) {
+      if (la < minLat) minLat = la;
+      if (la > maxLat) maxLat = la;
+      if (lo < minLng) minLng = lo;
+      if (lo > maxLng) maxLng = lo;
+    }
+
+    const [gx0, gy0] = latLngToCell(minLat, minLng, origin, gridMeters);
+    const [gx1, gy1] = latLngToCell(maxLat, maxLng, origin, gridMeters);
+    const addedKeys = new Set();
+    const addedCells = [];
+
+    for (let gx = Math.min(gx0, gx1) - 1; gx <= Math.max(gx0, gx1) + 1; gx++) {
+      for (let gy = Math.min(gy0, gy1) - 1; gy <= Math.max(gy0, gy1) + 1; gy++) {
+        const [la, lo] = cellCenterLatLng(gx, gy, origin, gridMeters);
+        if (pointInPolygon(la, lo, amState.drawPolyPts)) {
+          const k = `${gx},${gy}`;
+          addedKeys.add(k);
+          addedCells.push([gx, gy]);
+        }
+      }
+    }
+
+    if (!addedCells.length) {
+      // Nếu vùng nhỏ hơn 1 ô -> lấy ô chứa trọng tâm đa giác
+      const cLat = amState.drawPolyPts.reduce((s, p) => s + p[0], 0) / amState.drawPolyPts.length;
+      const cLng = amState.drawPolyPts.reduce((s, p) => s + p[1], 0) / amState.drawPolyPts.length;
+      const [gx, gy] = latLngToCell(cLat, cLng, origin, gridMeters);
+      addedKeys.add(`${gx},${gy}`);
+      addedCells.push([gx, gy]);
+    }
+
+    // Gỡ ô trùng khỏi khối khác
+    zones.forEach((z) => {
+      if (z.id !== target.id && Array.isArray(z.cells)) {
+        z.cells = z.cells.filter((c) => !addedKeys.has(`${c[0]},${c[1]}`));
+      }
+    });
+
+    const existingKeys = new Set((target.cells || []).map((c) => `${c[0]},${c[1]}`));
+    if (!Array.isArray(target.cells)) target.cells = [];
+    for (const pair of addedCells) {
+      const k = `${pair[0]},${pair[1]}`;
+      if (!existingKeys.has(k)) {
+        target.cells.push(pair);
+        existingKeys.add(k);
+      }
+    }
+
+    amState.drawPolyPts = [];
+    amState.selectedZoneId = target.id;
+    renderZonesLayer();
+    renderZonesPanel();
+    await persistWorkspacePatch({
+      zones: amState.workspace.zones,
+      zone_origin: origin,
+      zone_grid_m: gridMeters,
+    });
+    showToast(`Đã gán ${addedCells.length} ô lưới vào "${target.ten}".`);
+  }
+
+  function openZoneModal(zoneId) {
+    const z = (amState.workspace.zones || []).find((x) => x.id === zoneId);
+    if (!z) return;
+
+    $('am-z-id').value = z.id;
+    $('am-zone-modal-title').textContent = `✏️ Khối #${z.so} — Sửa tên & Lên kế hoạch`;
+    $('am-z-name').value = z.ten || '';
+    $('am-z-priority').value = z.uu_tien || 'B';
+    $('am-z-status').value = z.trang_thai || 'chua_trien_khai';
+    $('am-z-staff').value = z.phu_trach || '';
+    $('am-z-date').value = z.ngay_ke_hoach || '';
+    $('am-z-shift').value = z.khung_gio || '';
+    $('am-z-flyers').value = z.so_to_roi ? String(z.so_to_roi) : '';
+    $('am-z-notes').value = z.ghi_chu || '';
+    amState.editingZoneColor = z.mau || ZONE_COLORS[0];
+
+    const swBox = $('am-z-color-swatches');
+    if (swBox) {
+      swBox.innerHTML = '';
+      ZONE_COLORS.forEach((hex) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `am-z-swatch${hex.toLowerCase() === amState.editingZoneColor.toLowerCase() ? ' active' : ''}`;
+        b.style.background = hex;
+        b.addEventListener('click', () => {
+          amState.editingZoneColor = hex;
+          swBox.querySelectorAll('.am-z-swatch').forEach((x) => x.classList.toggle('active', x === b));
+        });
+        swBox.appendChild(b);
+      });
+    }
+
+    $('am-zone-modal')?.classList.remove('hidden');
+  }
+
+  function renderZonesPanel() {
+    const ws = amState.workspace;
+    const zones = Array.isArray(ws.zones) ? ws.zones : [];
+    const places = Array.isArray(ws.places) ? ws.places : [];
+    const origin = getZoneOrigin();
+    const gridMeters = getZoneGridMeters();
+
+    if ($('am-zone-grid-note')) {
+      $('am-zone-grid-note').textContent = `Khu vực chia theo lưới ô ~${gridMeters}m: một ô chỉ thuộc một khối nên các khối không đè lên nhau. Ranh giới để định hướng truyền thông – không phải ranh giới hành chính.`;
+    }
+
+    const statsById = new Map();
+    let totalKeyPois = 0;
+    let totalAreaKm2 = 0;
+    let assignedCount = 0;
+    const staffMap = new Map();
+
+    zones.forEach((z) => {
+      const st = computeZoneStats(z, places, origin, gridMeters);
+      statsById.set(z.id, st);
+      totalKeyPois += st.keyPois.length;
+      totalAreaKm2 += st.areaKm2;
+      if (z.phu_trach && z.phu_trach.trim()) {
+        assignedCount += 1;
+        z.phu_trach
+          .split(/[,;\/]+/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .forEach((person) => {
+            if (!staffMap.has(person)) staffMap.set(person, []);
+            staffMap.get(person).push({ zone: z, stats: st });
+          });
+      }
+    });
+
+    if ($('am-zkpi-blocks')) $('am-zkpi-blocks').textContent = String(zones.length);
+    if ($('am-zkpi-pois')) $('am-zkpi-pois').textContent = String(totalKeyPois);
+    if ($('am-zkpi-area')) $('am-zkpi-area').textContent = `${totalAreaKm2.toFixed(1)} km²`;
+    if ($('am-zkpi-staff')) $('am-zkpi-staff').textContent = `${assignedCount}/${zones.length}`;
+
+    if ($('am-zsub-blocks')) $('am-zsub-blocks').textContent = String(zones.length);
+    if ($('am-zsub-pois')) $('am-zsub-pois').textContent = String(totalKeyPois);
+    if ($('am-zsub-staff')) $('am-zsub-staff').textContent = String(staffMap.size);
+
+    // Quick 2-col selector cards (giống ảnh mẫu)
+    const qGrid = $('am-zone-quick-grid');
+    if (qGrid) {
+      if (!zones.length) {
+        qGrid.innerHTML =
+          '<div class="empty-state" style="grid-column:1/-1">Chưa có khối khu vực nào. Bấm <strong>“🪄 Chia lại khối”</strong> để tự động chia khu vực quanh siêu thị hoặc <strong>“✏️ Vẽ khối mới”</strong> để tự khoanh vùng.</div>';
+      } else {
+        qGrid.innerHTML = '';
+        zones.forEach((z) => {
+          const st = statsById.get(z.id);
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `am-zone-quick-card${z.id === amState.selectedZoneId ? ' active' : ''}`;
+          const staffStr = z.phu_trach ? ` · ${escapeHtml(z.phu_trach)}` : '';
+          btn.innerHTML =
+            `<span class="am-zone-num" style="background:${escapeHtml(z.mau)}">${z.so}</span>` +
+            `<div class="am-zone-quick-info">` +
+              `<div class="am-zone-quick-name">${escapeHtml(z.ten)}</div>` +
+              `<div class="am-zone-quick-meta">Ưu tiên ${escapeHtml(z.uu_tien)} · ${st.keyPois.length} cứ điểm${staffStr}</div>` +
+            `</div>`;
+          btn.addEventListener('click', () => selectZone(z.id, true));
+          qGrid.appendChild(btn);
+        });
+      }
+    }
+
+    // Sub-tabs active state
+    document.querySelectorAll('#am-zone-subtabs .am-zone-subtab').forEach((b) => {
+      b.classList.toggle('active', b.dataset.zsub === amState.zoneSubTab);
+    });
+
+    const subBox = $('am-zone-subcontent');
+    if (!subBox) return;
+
+    if (!zones.length) {
+      subBox.innerHTML = '';
+      return;
+    }
+
+    if (amState.zoneSubTab === 'blocks') {
+      const grid = document.createElement('div');
+      grid.className = 'am-zone-detail-grid';
+      zones.forEach((z) => {
+        const st = statsById.get(z.id);
+        const card = document.createElement('div');
+        card.className = `am-zone-detail-card${z.id === amState.selectedZoneId ? ' active' : ''}`;
+        const statusLabel = ZONE_STATUS_LABELS[z.trang_thai] || 'Chưa triển khai';
+        const planParts = [];
+        if (z.ngay_ke_hoach) planParts.push(`📅 ${z.ngay_ke_hoach}`);
+        if (z.khung_gio) planParts.push(`🕒 ${z.khung_gio}`);
+        if (z.so_to_roi) planParts.push(`📄 ${z.so_to_roi} tờ rơi`);
+        if (z.phu_trach) planParts.push(`👤 ${z.phu_trach}`);
+
+        card.innerHTML =
+          `<div class="am-zone-detail-head">` +
+            `<span class="am-zone-num" style="background:${escapeHtml(z.mau)}">${z.so}</span>` +
+            `<span class="am-zone-pri pri-${escapeHtml(z.uu_tien)}">${escapeHtml(z.uu_tien)}</span>` +
+            `<div style="min-width:0;flex:1">` +
+              `<div class="am-place-title">${escapeHtml(z.ten)}</div>` +
+              `<div class="am-place-sub" style="margin-top:2px">${escapeHtml(formatDist(st.distM))} · hướng ${escapeHtml(st.dir)} · ${st.areaKm2.toFixed(2)} km²</div>` +
+            `</div>` +
+            `<button type="button" class="btn btn-ghost btn-sm" data-edit-zone="${escapeHtml(z.id)}" title="Đổi tên & Lên kế hoạch">✏️</button>` +
+          `</div>` +
+          `<div class="am-zone-tags">` +
+            `<span class="am-zone-tag st-${escapeHtml(z.trang_thai)}">${escapeHtml(statusLabel)}</span>` +
+            (st.catCounts.cho ? `<span class="am-zone-tag">Chợ: ${st.catCounts.cho}</span>` : '') +
+            (st.catCounts.truong_hoc ? `<span class="am-zone-tag">Trường: ${st.catCounts.truong_hoc}</span>` : '') +
+            (st.catCounts.doi_thu ? `<span class="am-zone-tag">Đối thủ: ${st.catCounts.doi_thu}</span>` : '') +
+            `<span class="am-zone-tag">${st.insidePlaces.length} điểm trong khối</span>` +
+          `</div>` +
+          (planParts.length || z.ghi_chu
+            ? `<div class="am-zone-plan-box">` +
+                (planParts.length ? `<div>${escapeHtml(planParts.join(' • '))}</div>` : '') +
+                (z.ghi_chu ? `<div style="margin-top:3px">📝 ${escapeHtml(z.ghi_chu)}</div>` : '') +
+              `</div>`
+            : '');
+
+        card.addEventListener('click', (ev) => {
+          if (ev.target.closest('button')) return;
+          selectZone(z.id, true);
+        });
+        card.querySelector('button[data-edit-zone]')?.addEventListener('click', () => openZoneModal(z.id));
+        grid.appendChild(card);
+      });
+      subBox.innerHTML = '';
+      subBox.appendChild(grid);
+      return;
+    }
+
+    if (amState.zoneSubTab === 'pois') {
+      subBox.innerHTML = '';
+      let any = false;
+      zones.forEach((z) => {
+        const st = statsById.get(z.id);
+        if (!st.keyPois.length) return;
+        any = true;
+        const sec = document.createElement('div');
+        sec.className = 'admin-card';
+        sec.style.marginBottom = '10px';
+        sec.innerHTML =
+          `<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">` +
+            `<span class="am-zone-num" style="background:${escapeHtml(z.mau)}">${z.so}</span>` +
+            `<strong>${escapeHtml(z.ten)}</strong>` +
+            `<span class="muted" style="margin-left:auto;font-size:0.78rem">${st.keyPois.length} cứ điểm</span>` +
+          `</div>`;
+        const listDiv = document.createElement('div');
+        listDiv.style.display = 'flex';
+        listDiv.style.flexDirection = 'column';
+        listDiv.style.gap = '6px';
+        st.keyPois.forEach((p) => {
+          const m = CAT_META[p.loai] || CAT_META.khac;
+          const item = document.createElement('div');
+          item.className = 'am-stop-row';
+          item.innerHTML =
+            `<span class="am-cat-pill" style="background:${m.color}">${escapeHtml(m.label)}</span>` +
+            `<div class="am-stop-info"><div class="am-stop-name">${escapeHtml(p.ten)}</div>` +
+            `<div class="am-stop-meta">${escapeHtml(formatDist(p.khoang_cach_m))}${p.dia_chi ? ` • ${escapeHtml(p.dia_chi)}` : ''}</div></div>`;
+          item.addEventListener('click', () => focusPlaceOnMap(p));
+          listDiv.appendChild(item);
+        });
+        sec.appendChild(listDiv);
+        subBox.appendChild(sec);
+      });
+      if (!any) {
+        subBox.innerHTML = '<div class="empty-state">Chưa có cứ điểm (Chợ, Trường học, Đối thủ) nào nằm trong các khối. Hãy bấm “🔍 Quét khu vực” trước.</div>';
+      }
+      return;
+    }
+
+    // Tab Người phụ trách
+    subBox.innerHTML = '';
+    if (!staffMap.size) {
+      subBox.innerHTML = '<div class="empty-state">Chưa phân công người phụ trách cho khối nào. Bấm biểu tượng ✏️ trên từng khối để gán NV/PG phụ trách.</div>';
+      return;
+    }
+    const grid = document.createElement('div');
+    grid.className = 'am-zone-detail-grid';
+    staffMap.forEach((entries, person) => {
+      const card = document.createElement('div');
+      card.className = 'am-zone-detail-card';
+      const totalFlyers = entries.reduce((s, e) => s + Number(e.zone.so_to_roi || 0), 0);
+      const totalPois = entries.reduce((s, e) => s + e.stats.keyPois.length, 0);
+      card.innerHTML =
+        `<div class="am-place-title">👤 ${escapeHtml(person)}</div>` +
+        `<div class="am-place-sub">Phụ trách ${entries.length} khối • ${totalPois} cứ điểm${totalFlyers ? ` • ${totalFlyers} tờ rơi` : ''}</div>` +
+        `<div class="am-zone-tags">${entries
+          .map(
+            (e) =>
+              `<span class="am-zone-mini-pill" style="background:${escapeHtml(e.zone.mau)}">${e.zone.so}. ${escapeHtml(e.zone.ten)}</span>`
+          )
+          .join('')}</div>`;
+      grid.appendChild(card);
+    });
+    subBox.appendChild(grid);
   }
 
   /* ==========================================================================
@@ -555,6 +1546,10 @@
   function renderRouteCard() {
     const card = $('am-route-card');
     if (!card) return;
+    if (amState.mode === 'zones') {
+      card.classList.add('hidden');
+      return;
+    }
     const route = amState.workspace.route;
     if (!route || !Array.isArray(route.cac_diem_dung) || !route.cac_diem_dung.length) {
       card.classList.add('hidden');
@@ -608,7 +1603,10 @@
    * ========================================================================== */
   function getFilteredCheckins() {
     return (amState.checkins || []).filter((ci) => {
-      const hasLatLng = Number.isFinite(Number(ci.lat)) && Number.isFinite(Number(ci.lng)) && (Math.abs(Number(ci.lat)) > 0.001 || Math.abs(Number(ci.lng)) > 0.001);
+      const hasLatLng =
+        Number.isFinite(Number(ci.lat)) &&
+        Number.isFinite(Number(ci.lng)) &&
+        (Math.abs(Number(ci.lat)) > 0.001 || Math.abs(Number(ci.lng)) > 0.001);
       if (!hasLatLng) return false;
       if (amState.ciFilter === 'PG' && ci.nhom !== 'PG') return false;
       if (amState.ciFilter === 'NV' && ci.nhom !== 'NV') return false;
@@ -619,11 +1617,15 @@
   function renderStatusPanel() {
     const panel = $('am-status-panel');
     if (!panel) return;
-    panel.classList.toggle('hidden', !amState.statusMode);
-    if (!amState.statusMode) return;
+    const show = amState.mode === 'scan' && amState.statusMode;
+    panel.classList.toggle('hidden', !show);
+    if (!show) return;
 
     const allGps = (amState.checkins || []).filter(
-      (ci) => Number.isFinite(Number(ci.lat)) && Number.isFinite(Number(ci.lng)) && (Math.abs(Number(ci.lat)) > 0.001 || Math.abs(Number(ci.lng)) > 0.001)
+      (ci) =>
+        Number.isFinite(Number(ci.lat)) &&
+        Number.isFinite(Number(ci.lng)) &&
+        (Math.abs(Number(ci.lat)) > 0.001 || Math.abs(Number(ci.lng)) > 0.001)
     );
     const pgCount = allGps.filter((x) => x.nhom === 'PG').length;
     const nvCount = allGps.filter((x) => x.nhom === 'NV').length;
@@ -649,8 +1651,8 @@
           `<div class="am-place-sub">🕒 ${escapeHtml(formatDate(ci.created_at))} • 🛣️ ${escapeHtml(ci.tuyen || '')}${ci.dia_diem ? ` • 📍 ${escapeHtml(ci.dia_diem)}` : ''}</div>` +
         `</div>` +
         `<div class="am-place-actions">` +
-          `<button type="button" class="btn btn-ghost btn-sm" data-focus="1">📍 Xem</button>` +
-          (ci.image_url ? `<button type="button" class="btn btn-primary btn-sm" data-photo="1">📷 Ảnh</button>` : '') +
+          `<button type="button" class="btn btn-ghost btn-sm" data-focus="1">📍 Xem trên bản đồ</button>` +
+          (ci.image_url ? `<button type="button" class="btn btn-primary btn-sm" data-photo="1">📷 Xem ảnh</button>` : '') +
         `</div>`;
       row.querySelector('button[data-focus]')?.addEventListener('click', () => {
         if (map) {
@@ -668,6 +1670,11 @@
   function focusPlaceOnMap(place) {
     if (!map || !place) return;
     $('am-detail-modal')?.classList.add('hidden');
+    if (amState.mode === 'zones') {
+      map.setView([Number(place.lat), Number(place.lng)], 17);
+      $('am-map-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
     if (amState.statusMode) {
       amState.statusMode = false;
       $('btn-am-toggle-status')?.classList.remove('active');
@@ -754,7 +1761,97 @@
   }
 
   /* ==========================================================================
-   * MODAL DANH SÁCH CHI TIẾT ĐỊA ĐIỂM + XUẤT CSV
+   * ẢNH ĐỊA ĐIỂM (VỆ TINH TỨC THÌ + TẢI LƯỜI ẢNH THỰC TẾ QUA /api/map/place-photos)
+   * ========================================================================== */
+  function getSatelliteTileUrl(lat, lng, zoom = 18) {
+    const latRad = (Number(lat) * Math.PI) / 180;
+    const n = Math.pow(2, zoom);
+    const x = Math.floor(((Number(lng) + 180) / 360) * n);
+    const y = Math.floor(((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n);
+    return `https://mt1.google.com/vt/lyrs=y&hl=vi&x=${x}&y=${y}&z=${zoom}`;
+  }
+
+  function renderPhotoStripInto(container, place, extraPhotos = []) {
+    if (!container) return;
+    const satUrl = getSatelliteTileUrl(place.lat, place.lng, 18);
+    const allPhotos = [
+      ...extraPhotos.map((ph) => ({
+        url: ph.url,
+        caption: ph.caption || place.ten,
+        tag: ph.source || 'Ảnh',
+      })),
+      {
+        url: satUrl,
+        caption: `Vệ tinh mặt bằng • ${place.ten}`,
+        tag: 'Vệ tinh',
+      },
+    ];
+
+    container.innerHTML = '';
+    allPhotos.forEach((item, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'am-place-thumb';
+      btn.title = item.caption;
+      btn.innerHTML =
+        `<img src="${escapeHtml(item.url)}" alt="${escapeHtml(item.caption)}" loading="lazy" />` +
+        `<span class="am-place-thumb-tag">${escapeHtml(item.tag)}</span>`;
+      const img = btn.querySelector('img');
+      img.addEventListener('error', () => {
+        btn.remove();
+      });
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        openLightbox(
+          allPhotos.map((x, i) => ({ url: x.url, filename: `${place.ten}-${i + 1}.jpg` })),
+          idx
+        );
+      });
+      container.appendChild(btn);
+    });
+  }
+
+  function pumpPhotoQueue() {
+    while (activePhotoFetches < 3 && pendingPhotoQueue.length > 0) {
+      const job = pendingPhotoQueue.shift();
+      if (!job || !job.container.isConnected) continue;
+      const cacheKey = String(job.place.id);
+      if (placePhotosCache.has(cacheKey)) {
+        renderPhotoStripInto(job.container, job.place, placePhotosCache.get(cacheKey));
+        continue;
+      }
+      activePhotoFetches += 1;
+      const qs = new URLSearchParams({
+        name: job.place.ten || '',
+        lat: String(job.place.lat),
+        lng: String(job.place.lng),
+      });
+      if (Array.isArray(job.place.photo_refs) && job.place.photo_refs.length) {
+        qs.set('refs', job.place.photo_refs.join(','));
+      }
+      if (job.place.image_url) qs.set('img', job.place.image_url);
+      if (job.place.wikimedia_commons) qs.set('wc', job.place.wikimedia_commons);
+
+      apiFetch(`/api/map/place-photos?${qs.toString()}`)
+        .then((res) => {
+          const photos = Array.isArray(res?.photos) ? res.photos : [];
+          placePhotosCache.set(cacheKey, photos);
+          if (job.container.isConnected && photos.length) {
+            renderPhotoStripInto(job.container, job.place, photos);
+          }
+        })
+        .catch(() => {
+          placePhotosCache.set(cacheKey, []);
+        })
+        .finally(() => {
+          activePhotoFetches -= 1;
+          pumpPhotoQueue();
+        });
+    }
+  }
+
+  /* ==========================================================================
+   * MODAL DANH SÁCH CHI TIẾT ĐỊA ĐIỂM (ĐÃ SỬA LỖI HIỂN THỊ + THÊM ẢNH)
    * ========================================================================== */
   function getFilteredDetailPlaces() {
     const all = amState.workspace.places || [];
@@ -784,37 +1881,81 @@
 
     const box = $('am-detail-list');
     if (!box) return;
+    if (photoObserver) {
+      photoObserver.disconnect();
+      photoObserver = null;
+    }
+    pendingPhotoQueue.length = 0;
+
     if (!list.length) {
       box.innerHTML = '<div class="empty-state">Không có địa điểm nào trong mục này.</div>';
       return;
     }
 
+    const cellMap = buildCellToZoneMap();
+    const origin = getZoneOrigin();
+    const gridMeters = getZoneGridMeters();
+
+    if (typeof IntersectionObserver !== 'undefined') {
+      photoObserver = new IntersectionObserver(
+        (entries) => {
+          entries.forEach((entry) => {
+            if (!entry.isIntersecting) return;
+            const el = entry.target;
+            photoObserver?.unobserve(el);
+            const place = el._amPlace;
+            if (!place) return;
+            pendingPhotoQueue.push({ container: el, place });
+            pumpPhotoQueue();
+          });
+        },
+        { root: box, rootMargin: '120px' }
+      );
+    }
+
     box.innerHTML = '';
+    const frag = document.createDocumentFragment();
     list.forEach((p, idx) => {
       const m = CAT_META[p.loai] || CAT_META.khac;
       const gUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${p.ten} ${p.lat},${p.lng}`)}`;
+      const zone = findZoneForPlace(p, cellMap, origin, gridMeters);
+
       const row = document.createElement('div');
       row.className = 'am-place-row';
       row.innerHTML =
-        `<div class="am-place-main">` +
-          `<div class="am-place-title">${idx + 1}. ${escapeHtml(p.ten)}</div>` +
-          `<div class="am-place-sub">` +
-            `<span class="am-cat-pill" style="background:${m.color}">${escapeHtml(m.label)}</span>` +
-            `Cách ${escapeHtml(formatDist(p.khoang_cach_m))} • ${escapeHtml(p.nguon || 'OSM')}` +
-            (p.dia_chi ? ` • ${escapeHtml(p.dia_chi)}` : '') +
+        `<div class="am-place-body">` +
+          `<div class="am-place-main">` +
+            `<div class="am-place-title">${idx + 1}. ${escapeHtml(p.ten)}</div>` +
+            `<div class="am-place-meta-line">` +
+              `<span class="am-cat-pill" style="background:${m.color}">${escapeHtml(m.label)}</span>` +
+              (zone ? `<span class="am-zone-mini-pill" style="background:${escapeHtml(zone.mau)}">Khối ${zone.so}</span>` : '') +
+              `<span class="am-place-sub" style="margin:0">Cách ${escapeHtml(formatDist(p.khoang_cach_m))} • ${escapeHtml(p.nguon || 'OSM')}</span>` +
+            `</div>` +
+            (p.dia_chi ? `<div class="am-place-addr">📍 ${escapeHtml(p.dia_chi)}</div>` : '') +
           `</div>` +
         `</div>` +
+        `<div class="am-place-photos"></div>` +
         `<div class="am-place-actions">` +
           `<button type="button" class="btn btn-ghost btn-sm" data-focus="1">📍 Bản đồ</button>` +
-          `<a class="btn btn-ghost btn-sm" href="${escapeHtml(gUrl)}" target="_blank" rel="noopener noreferrer">Map ↗</a>` +
+          `<a class="btn btn-ghost btn-sm" href="${escapeHtml(gUrl)}" target="_blank" rel="noopener noreferrer">🗺️ Ảnh &amp; Map ↗</a>` +
           (p.loai === 'doi_thu'
-            ? `<button type="button" class="btn btn-danger-outline btn-sm" data-ex="1">Loại</button>`
+            ? `<button type="button" class="btn btn-danger-outline btn-sm" data-ex="1" style="margin-left:auto">🚫 Loại</button>`
             : '') +
         `</div>`;
+
+      const photoStrip = row.querySelector('.am-place-photos');
+      const cached = placePhotosCache.get(String(p.id));
+      renderPhotoStripInto(photoStrip, p, cached || []);
+      if (!cached && photoObserver) {
+        photoStrip._amPlace = p;
+        photoObserver.observe(photoStrip);
+      }
+
       row.querySelector('button[data-focus]')?.addEventListener('click', () => focusPlaceOnMap(p));
       row.querySelector('button[data-ex]')?.addEventListener('click', () => excludeSingleCompetitor(p));
-      box.appendChild(row);
+      frag.appendChild(row);
     });
+    box.appendChild(frag);
   }
 
   function exportDetailCsv() {
@@ -895,7 +2036,7 @@
               `<div class="am-place-title">${escapeHtml(p.ten)}</div>` +
               (p.dia_chi ? `<div class="am-place-sub">${escapeHtml(p.dia_chi)}</div>` : '') +
             `</div>` +
-            `<button type="button" class="btn btn-ghost btn-sm">Khôi phục</button>`;
+            `<div class="am-place-actions"><button type="button" class="btn btn-ghost btn-sm">Khôi phục</button></div>`;
           row.querySelector('button').addEventListener('click', async () => {
             const next = places.filter((x) => x.id !== p.id);
             await persistWorkspacePatch({ excluded_places: next });
@@ -939,60 +2080,369 @@
   }
 
   /* ==========================================================================
-   * SỰ KIỆN GIAO DIỆN
+   * TÌM VỊ TRÍ / DÁN LINK GOOGLE MAPS (CHỐNG ĐƠ + TỰ CHỌN KHI DÁN LINK)
    * ========================================================================== */
-  async function handleGeocodeSearch() {
+  function parseClientDirectCoords(raw) {
+    let txt = String(raw || '').trim();
+    if (!txt) return null;
+    try {
+      txt = decodeURIComponent(txt);
+    } catch {}
+    const patterns = [
+      /!3d(-?\d{1,2}\.\d{3,})!4d(-?\d{1,3}\.\d{3,})/,
+      /!2d(-?\d{1,3}\.\d{3,})!3d(-?\d{1,2}\.\d{3,})/,
+      /[?&](?:q|query|ll|sll|center|coordinate|destination)=(?:loc:)?(-?\d{1,2}\.\d{3,})[,\s+]+(-?\d{1,3}\.\d{3,})/,
+      /@(-?\d{1,2}\.\d{3,}),(-?\d{1,3}\.\d{3,})/,
+      /(?:^|\s)(-?\d{1,2}\.\d{3,})\s*[,;\s]\s*(-?\d{1,3}\.\d{3,})(?:\s|$)/,
+    ];
+    for (let i = 0; i < patterns.length; i++) {
+      const m = txt.match(patterns[i]);
+      if (m) {
+        const lat = Number(i === 1 ? m[2] : m[1]);
+        const lng = Number(i === 1 ? m[1] : m[2]);
+        if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+          let name = '';
+          const pm = txt.match(/\/maps\/place\/([^\/@?#]+)/i);
+          if (pm && pm[1]) name = pm[1].replace(/\+/g, ' ').trim();
+          return { lat, lng, name };
+        }
+      }
+    }
+    return null;
+  }
+
+  async function applySearchResult(r) {
+    const resultsBox = $('am-search-results');
+    if (resultsBox) resultsBox.classList.add('hidden');
+    await moveCenterTo(r.lat, r.lng, r.short_name);
+    fitMapToActiveCenters();
+  }
+
+  async function handleGeocodeSearch(autoSelectFirst = false) {
     const q = ($('am-search-input')?.value || '').trim();
     if (!q) {
-      showToast('Nhập tên siêu thị, địa chỉ hoặc tọa độ cần tìm.');
+      showToast('Nhập tên siêu thị, địa chỉ, tọa độ hoặc dán link Google Maps.');
       return;
     }
-    const btn = $('btn-am-search');
+
     const resultsBox = $('am-search-results');
-    if (btn) btn.disabled = true;
+
+    // Xử lý tức thì trên trình duyệt nếu đã có sẵn tọa độ trong link/chuỗi -> 0ms không đơ!
+    const instant = parseClientDirectCoords(q);
+    if (instant) {
+      const firstLine = q.split(/\r?\n/)[0].trim();
+      const textHint = firstLine && !/^https?:\/\//i.test(firstLine) && !parseClientDirectCoords(firstLine) ? firstLine.slice(0, 120) : '';
+      const label = instant.name || textHint || `Vị trí (${instant.lat.toFixed(5)}, ${instant.lng.toFixed(5)})`;
+      await applySearchResult({ lat: instant.lat, lng: instant.lng, short_name: label });
+      showToast(`Đã nhận vị trí: ${label}`);
+      return;
+    }
+
+    const btn = $('btn-am-search');
+    const prevTxt = btn ? btn.textContent : 'Tìm';
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '⏳...';
+    }
+    setStatus('⏳ Đang phân tích địa chỉ / giải mã link Google Maps...', 'warn');
+
     try {
-      const data = await apiFetch(`/api/map/geocode?q=${encodeURIComponent(q)}`);
+      const c = getActiveCenters()[0];
+      const qs = new URLSearchParams({ q });
+      if (c && Number.isFinite(Number(c.lat)) && Number.isFinite(Number(c.lng))) {
+        qs.set('lat', String(c.lat));
+        qs.set('lng', String(c.lng));
+      }
+      const data = await apiFetch(`/api/map/geocode?${qs.toString()}`);
       const results = data.results || [];
       if (!results.length) {
-        resultsBox.innerHTML = '<div style="padding:10px" class="muted">Không tìm thấy địa chỉ khớp. Thử thêm tên tỉnh/thành hoặc dán tọa độ.</div>';
-        resultsBox.classList.remove('hidden');
+        if (resultsBox) {
+          resultsBox.innerHTML = `<div style="padding:10px" class="muted">${escapeHtml(
+            data.warning || 'Không tìm thấy địa chỉ khớp. Thử dán link Google Maps siêu thị hoặc tọa độ (VD: 15.126, 108.802).'
+          )}</div>`;
+          resultsBox.classList.remove('hidden');
+        }
+        setStatus('⚠️ Không tìm thấy địa chỉ. Hãy thử dán link Google Maps trực tiếp.', 'warn');
         return;
       }
-      resultsBox.innerHTML = '';
-      results.forEach((r) => {
-        const item = document.createElement('button');
-        item.type = 'button';
-        item.className = 'am-search-item';
-        item.innerHTML = `<strong>📍 ${escapeHtml(r.short_name)}</strong><span>${escapeHtml(r.display_name)}</span>`;
-        item.addEventListener('click', async () => {
-          resultsBox.classList.add('hidden');
-          amState.workspace.center = { lat: r.lat, lng: r.lng, ten: r.short_name };
-          amState.workspace.selected_store_ids = [];
-          renderStoresChips();
-          renderMapLayers();
-          fitMapToActiveCenters();
-          setStatus(`📍 Đã chuyển tâm đến: ${r.short_name}. Bấm “🔍 Quét khu vực” để quét.`, 'ok');
-          await persistWorkspacePatch({
-            center: amState.workspace.center,
-            selected_store_ids: [],
-          });
+
+      // Nếu dán link Maps hoặc chỉ có 1 kết quả trực tiếp -> tự động di chuyển tâm ngay!
+      if (data.direct || (autoSelectFirst && results.length === 1)) {
+        await applySearchResult(results[0]);
+        showToast(`Đã nhận vị trí: ${results[0].short_name}`);
+        return;
+      }
+
+      if (resultsBox) {
+        resultsBox.innerHTML = '';
+        results.forEach((r) => {
+          const item = document.createElement('button');
+          item.type = 'button';
+          item.className = 'am-search-item';
+          item.innerHTML = `<strong>📍 ${escapeHtml(r.short_name)}</strong><span>${escapeHtml(r.display_name)}</span>`;
+          item.addEventListener('click', () => applySearchResult(r));
+          resultsBox.appendChild(item);
         });
-        resultsBox.appendChild(item);
-      });
-      resultsBox.classList.remove('hidden');
+        resultsBox.classList.remove('hidden');
+      }
+      setStatus(`Tìm thấy ${results.length} vị trí. Chạm kết quả để đặt tâm siêu thị.`, 'ok');
     } catch (err) {
+      setStatus(`⚠️ Lỗi tìm vị trí: ${err.message}`, 'warn');
       showToast(err.message);
     } finally {
-      if (btn) btn.disabled = false;
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = prevTxt;
+      }
     }
   }
 
-  $('btn-am-search')?.addEventListener('click', handleGeocodeSearch);
+  /* ==========================================================================
+   * SỰ KIỆN GIAO DIỆN
+   * ========================================================================== */
+  $('btn-am-search')?.addEventListener('click', () => handleGeocodeSearch(false));
   $('am-search-input')?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      handleGeocodeSearch();
+      handleGeocodeSearch(false);
     }
+  });
+
+  // Tự động nhận diện khi người dùng dán link Google Maps hoặc tọa độ vào ô tìm kiếm
+  $('am-search-input')?.addEventListener('paste', () => {
+    setTimeout(() => {
+      const val = ($('am-search-input')?.value || '').trim();
+      if (/maps\.app\.goo\.gl|goo\.gl\/maps|google\.com\/maps|maps\.apple\.com/i.test(val) || parseClientDirectCoords(val)) {
+        handleGeocodeSearch(true);
+      }
+    }, 30);
+  });
+
+  $('btn-am-paste-link')?.addEventListener('click', async () => {
+    const inp = $('am-search-input');
+    try {
+      if (navigator.clipboard && navigator.clipboard.readText) {
+        const txt = (await navigator.clipboard.readText()).trim();
+        if (txt) {
+          if (inp) inp.value = txt;
+          await handleGeocodeSearch(true);
+          return;
+        }
+      }
+    } catch {
+      // iOS Safari đôi khi chặn readText -> fallback prompt
+    }
+    const pasted = prompt('Dán link chia sẻ vị trí Google Maps hoặc tọa độ (VD: https://maps.app.goo.gl/...):');
+    if (pasted && pasted.trim()) {
+      if (inp) inp.value = pasted.trim();
+      await handleGeocodeSearch(true);
+    } else if (inp) {
+      inp.focus();
+    }
+  });
+
+  $('btn-am-pick-center')?.addEventListener('click', () => {
+    setPickCenterMode(!amState.pickCenterMode);
+  });
+
+  // Chuyển tab Tổng quan & Quét <-> Quy hoạch khối
+  document.querySelectorAll('#am-mode-tabs .am-mode-tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      amState.mode = btn.dataset.mode || 'scan';
+      setPickCenterMode(false);
+      renderAll();
+      setTimeout(() => map && map.invalidateSize(), 80);
+    });
+  });
+
+  // Thanh chuyển Xem/chọn <-> Vẽ khối
+  document.querySelectorAll('#am-zone-tool-switch .ops-seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tool = btn.dataset.ztool || 'view';
+      if (tool === 'draw' && !(amState.workspace.zones || []).length) {
+        showToast('Hãy bấm “🪄 Chia lại khối” hoặc “✏️ Vẽ khối mới” trước khi vẽ.');
+        return;
+      }
+      amState.zoneTool = tool;
+      amState.drawPolyPts = [];
+      setPickCenterMode(false);
+      updateZoneDrawUi();
+      renderZonesLayer();
+    });
+  });
+
+  document.querySelectorAll('#am-draw-method-switch .ops-seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      amState.drawMethod = btn.dataset.dmethod || 'cell';
+      amState.drawPolyPts = [];
+      updateZoneDrawUi();
+      renderZonesLayer();
+    });
+  });
+
+  $('am-draw-zone-select')?.addEventListener('change', (e) => {
+    amState.drawZoneId = e.target.value;
+    amState.selectedZoneId = e.target.value;
+    renderZonesLayer();
+  });
+
+  $('btn-am-poly-apply')?.addEventListener('click', applyPolygonToActiveZone);
+  $('btn-am-poly-clear')?.addEventListener('click', () => {
+    amState.drawPolyPts = [];
+    renderZonesLayer();
+  });
+  $('btn-am-zone-draw-done')?.addEventListener('click', () => {
+    amState.zoneTool = 'view';
+    amState.drawPolyPts = [];
+    updateZoneDrawUi();
+    renderZonesLayer();
+  });
+
+  // Sub-tabs Quy hoạch: Khối / Cứ điểm / Người phụ trách
+  document.querySelectorAll('#am-zone-subtabs .am-zone-subtab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      amState.zoneSubTab = btn.dataset.zsub || 'blocks';
+      renderZonesPanel();
+    });
+  });
+
+  // Nút Chia lại khối -> mở modal chọn số khối & kích thước ô
+  $('btn-am-auto-zones')?.addEventListener('click', () => {
+    const r = Number(amState.workspace.radius || 2000);
+    if ($('am-az-grid')) {
+      $('am-az-grid').value = r <= 1500 ? '150' : r <= 4000 ? '200' : r <= 8000 ? '300' : '500';
+    }
+    $('am-auto-zones-modal')?.classList.remove('hidden');
+  });
+
+  $('btn-am-az-confirm')?.addEventListener('click', () => {
+    const cnt = Number($('am-az-count')?.value || 10);
+    const gridM = Number($('am-az-grid')?.value || 200);
+    $('am-auto-zones-modal')?.classList.add('hidden');
+    autoDivideZones(cnt, gridM);
+  });
+
+  // Nút Vẽ khối mới
+  $('btn-am-new-zone')?.addEventListener('click', async () => {
+    const zones = (amState.workspace.zones || []).slice();
+    const nextNum = zones.length + 1;
+    const defaultName = `Khối ${nextNum}`;
+    const name = prompt('Đặt tên cho khối khu vực mới:', defaultName);
+    if (!name || !name.trim()) return;
+
+    const newZone = {
+      id: `zone_${Date.now()}`,
+      so: nextNum,
+      ten: name.trim().slice(0, 120),
+      mau: ZONE_COLORS[(nextNum - 1) % ZONE_COLORS.length],
+      uu_tien: 'B',
+      phu_trach: '',
+      trang_thai: 'chua_trien_khai',
+      ngay_ke_hoach: '',
+      khung_gio: 'Sáng 07:00–09:00',
+      so_to_roi: 0,
+      ghi_chu: '',
+      cells: [],
+    };
+    zones.push(newZone);
+    amState.workspace.zones = zones;
+    if (!zones.some((z) => z.cells?.length)) {
+      const c = getActiveCenters()[0];
+      amState.workspace.zone_origin = { lat: Number(c.lat), lng: Number(c.lng) };
+    }
+    amState.selectedZoneId = newZone.id;
+    amState.drawZoneId = newZone.id;
+    amState.zoneTool = 'draw';
+    amState.drawMethod = 'poly';
+    amState.drawPolyPts = [];
+
+    renderAll();
+    await persistWorkspacePatch({
+      zones: amState.workspace.zones,
+      zone_origin: getZoneOrigin(),
+      zone_grid_m: getZoneGridMeters(),
+    });
+    showToast(`Đã tạo "${newZone.ten}". Chạm các điểm trên bản đồ để khoanh vùng rồi bấm “✓ Áp dụng vùng”.`);
+    $('am-map-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+
+  // Copy kế hoạch các khối
+  $('btn-am-copy-zones')?.addEventListener('click', () => {
+    const zones = amState.workspace.zones || [];
+    if (!zones.length) {
+      showToast('Chưa có khối nào để sao chép.');
+      return;
+    }
+    const origin = getZoneOrigin();
+    const gridMeters = getZoneGridMeters();
+    const places = amState.workspace.places || [];
+    const lines = [
+      `🚩 KẾ HOẠCH QUY HOẠCH KHU VỰC (${zones.length} khối — ${amState.workspace.center?.ten || 'Siêu thị'})`,
+      ...zones.map((z) => {
+        const st = computeZoneStats(z, places, origin, gridMeters);
+        const statusTxt = ZONE_STATUS_LABELS[z.trang_thai] || 'Chưa triển khai';
+        const parts = [
+          `Ưu tiên ${z.uu_tien}`,
+          `${st.keyPois.length} cứ điểm (Chợ:${st.catCounts.cho}, Trường:${st.catCounts.truong_hoc}, Đối thủ:${st.catCounts.doi_thu})`,
+          z.phu_trach ? `Phụ trách: ${z.phu_trach}` : 'Chưa gán NV',
+          statusTxt,
+        ];
+        if (z.ngay_ke_hoach) parts.push(`Ngày: ${z.ngay_ke_hoach}`);
+        if (z.so_to_roi) parts.push(`${z.so_to_roi} tờ rơi`);
+        return `${z.so}. ${z.ten} — ${parts.join(' | ')}${z.ghi_chu ? `\n   Ghi chú: ${z.ghi_chu}` : ''}`;
+      }),
+    ];
+    copyTextToClipboard(lines.join('\n'));
+  });
+
+  // Lưu sửa khối & kế hoạch
+  $('btn-am-z-save')?.addEventListener('click', async () => {
+    const id = $('am-z-id')?.value;
+    const z = (amState.workspace.zones || []).find((x) => x.id === id);
+    if (!z) return;
+    z.ten = ($('am-z-name')?.value || '').trim().slice(0, 120) || z.ten;
+    z.uu_tien = $('am-z-priority')?.value || 'B';
+    z.trang_thai = $('am-z-status')?.value || 'chua_trien_khai';
+    z.mau = amState.editingZoneColor || z.mau;
+    z.phu_trach = ($('am-z-staff')?.value || '').trim().slice(0, 160);
+    z.ngay_ke_hoach = ($('am-z-date')?.value || '').trim().slice(0, 20);
+    z.khung_gio = ($('am-z-shift')?.value || '').trim().slice(0, 60);
+    z.so_to_roi = Math.max(0, Math.round(Number($('am-z-flyers')?.value || 0) || 0));
+    z.ghi_chu = ($('am-z-notes')?.value || '').trim().slice(0, 400);
+
+    $('am-zone-modal')?.classList.add('hidden');
+    renderAll();
+    await persistWorkspacePatch({ zones: amState.workspace.zones });
+    showToast(`Đã lưu kế hoạch cho "${z.ten}".`);
+  });
+
+  $('btn-am-z-redraw')?.addEventListener('click', () => {
+    const id = $('am-z-id')?.value;
+    if (!id) return;
+    $('am-zone-modal')?.classList.add('hidden');
+    amState.selectedZoneId = id;
+    amState.drawZoneId = id;
+    amState.zoneTool = 'draw';
+    amState.drawPolyPts = [];
+    updateZoneDrawUi();
+    renderZonesLayer();
+    $('am-map-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+
+  $('btn-am-z-delete')?.addEventListener('click', async () => {
+    const id = $('am-z-id')?.value;
+    const z = (amState.workspace.zones || []).find((x) => x.id === id);
+    if (!z || !confirm(`Xóa khối "${z.ten}"?`)) return;
+    const nextZones = (amState.workspace.zones || [])
+      .filter((x) => x.id !== id)
+      .map((x, idx) => ({ ...x, so: idx + 1 }));
+    amState.workspace.zones = nextZones;
+    amState.selectedZoneId = nextZones[0]?.id || '';
+    amState.drawZoneId = nextZones[0]?.id || '';
+    $('am-zone-modal')?.classList.add('hidden');
+    renderAll();
+    await persistWorkspacePatch({ zones: nextZones });
+    showToast(`Đã xóa khối "${z.ten}".`);
   });
 
   $('btn-am-gps')?.addEventListener('click', () => {
@@ -1007,13 +2457,8 @@
         btn.disabled = false;
         const lat = Number(pos.coords.latitude.toFixed(6));
         const lng = Number(pos.coords.longitude.toFixed(6));
-        amState.workspace.center = { lat, lng, ten: `Vị trí của tôi (${lat.toFixed(4)}, ${lng.toFixed(4)})` };
-        amState.workspace.selected_store_ids = [];
-        renderStoresChips();
-        renderMapLayers();
+        await moveCenterTo(lat, lng, `Vị trí của tôi (${lat.toFixed(4)}, ${lng.toFixed(4)})`);
         fitMapToActiveCenters();
-        setStatus(`📍 Đã định vị GPS: ${lat.toFixed(5)}, ${lng.toFixed(5)}.`, 'ok');
-        await persistWorkspacePatch({ center: amState.workspace.center, selected_store_ids: [] });
       },
       (err) => {
         btn.disabled = false;
@@ -1040,7 +2485,7 @@
     amState.workspace.saved_stores = stores;
     amState.workspace.center = { ...c, ten: newStore.ten };
     renderStoresChips();
-    renderMapLayers();
+    renderCentersLayer();
     await persistWorkspacePatch({ saved_stores: stores, center: amState.workspace.center });
     showToast(`Đã lưu siêu thị "${newStore.ten}".`);
   });
@@ -1051,7 +2496,7 @@
       amState.workspace.radius = r;
       if ($('am-radius-input')) $('am-radius-input').value = String(r);
       document.querySelectorAll('#am-radius-chips .ops-chip').forEach((b) => b.classList.toggle('active', b === chip));
-      renderMapLayers();
+      renderCentersLayer();
       fitMapToActiveCenters();
       await persistWorkspacePatch({ radius: r });
     });
@@ -1064,7 +2509,7 @@
     document.querySelectorAll('#am-radius-chips .ops-chip').forEach((b) =>
       b.classList.toggle('active', Number(b.dataset.radius) === r)
     );
-    renderMapLayers();
+    renderCentersLayer();
     await persistWorkspacePatch({ radius: r });
   });
 
@@ -1090,7 +2535,6 @@
     const btn = $('btn-am-toggle-status');
     if (btn) btn.classList.toggle('active', amState.statusMode);
     if (amState.statusMode) {
-      // Nạp mới danh sách check-in khi bật chế độ Trạng thái phát
       try {
         const data = await apiFetch('/api/map/state');
         amState.checkins = Array.isArray(data.checkins) ? data.checkins : [];

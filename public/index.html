@@ -676,8 +676,9 @@
           </div>
 
           <div class="am-search-row">
-            <input id="am-search-input" type="search" placeholder="Tìm địa chỉ, tên siêu thị, hoặc dán tọa độ / link Google Maps..." />
+            <input id="am-search-input" type="search" placeholder="Dán link Google Maps siêu thị, tọa độ, hoặc gõ địa chỉ..." />
             <button type="button" class="btn btn-primary btn-sm" id="btn-am-search">Tìm</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-am-paste-link" title="Dán link vị trí từ Google Maps">📋 Dán link</button>
             <button type="button" class="btn btn-ghost btn-sm" id="btn-am-gps" title="Định vị vị trí hiện tại">📍 GPS</button>
             <button type="button" class="btn btn-ghost btn-sm" id="btn-am-save-store" title="Lưu tâm hiện tại thành siêu thị">＋ Lưu ST</button>
           </div>
@@ -711,6 +712,17 @@
           <div id="am-status-bar" class="ops-pill neutral">Chọn vị trí siêu thị và bấm “🔍 Quét khu vực” để quét Đối thủ, Trường học, Chợ...</div>
         </div>
 
+        <!-- Thanh chuyển chế độ: Tổng quan & Quét | Quy hoạch khối khu vực -->
+        <div class="am-mode-bar" id="am-mode-tabs">
+          <button type="button" class="am-mode-tab active" data-mode="scan">
+            <span>🔍 Tổng quan &amp; Quét</span>
+          </button>
+          <button type="button" class="am-mode-tab" data-mode="zones">
+            <span>🚩 Quy hoạch khối</span>
+            <span class="am-mode-badge" id="am-zone-tab-cnt">0</span>
+          </button>
+        </div>
+
         <!-- Khối Bản đồ tương tác -->
         <div class="admin-card am-map-card" id="am-map-card">
           <div class="am-map-toolbar">
@@ -720,24 +732,94 @@
               <button type="button" class="ops-seg-btn" data-basemap="osm">OSM</button>
             </div>
             <div class="am-map-actions">
+              <button type="button" class="btn btn-ghost btn-sm am-toggle-btn" id="btn-am-pick-center" title="Chạm lên bản đồ để dời tâm quét (hoặc kéo ghim 🏪)">🎯 Đổi tâm</button>
               <button type="button" class="btn btn-ghost btn-sm am-toggle-btn active" id="btn-am-toggle-route">🛣️ Tuyến: Bật</button>
               <button type="button" class="btn btn-ghost btn-sm am-toggle-btn" id="btn-am-toggle-status">📍 Trạng thái phát</button>
+              <div class="ops-seg-mini hidden" id="am-zone-tool-switch">
+                <button type="button" class="ops-seg-btn active" data-ztool="view">👁️ Xem / chọn</button>
+                <button type="button" class="ops-seg-btn" data-ztool="draw">✏️ Vẽ khối</button>
+              </div>
               <button type="button" class="btn btn-ghost btn-sm" id="btn-am-expand" title="Phóng to / Thu nhỏ bản đồ">⛶ Mở rộng</button>
+            </div>
+          </div>
+
+          <!-- Thanh công cụ Vẽ khối trực tiếp trên bản đồ -->
+          <div id="am-zone-draw-bar" class="am-zone-draw-bar hidden">
+            <div class="am-zone-draw-left">
+              <label for="am-draw-zone-select">Đang vẽ:</label>
+              <select id="am-draw-zone-select"></select>
+              <div class="ops-seg-mini" id="am-draw-method-switch">
+                <button type="button" class="ops-seg-btn active" data-dmethod="cell">⬜ Chấm ô</button>
+                <button type="button" class="ops-seg-btn" data-dmethod="poly">⬠ Khoanh vùng</button>
+              </div>
+            </div>
+            <div class="am-zone-draw-right">
+              <button type="button" class="btn btn-primary btn-sm hidden" id="btn-am-poly-apply">✓ Áp dụng vùng</button>
+              <button type="button" class="btn btn-ghost btn-sm hidden" id="btn-am-poly-clear">↩ Xóa nét</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-am-zone-draw-done">✕ Xong</button>
             </div>
           </div>
 
           <div id="am-map-canvas" class="am-map-canvas"></div>
 
           <div class="am-map-footer">
-            <div class="am-legend">
+            <div class="am-legend" id="am-legend-poi">
               <span><i class="am-dot" style="background:#DC2626"></i>Đối thủ</span>
               <span><i class="am-dot" style="background:#0D9488"></i>ĐMX/TGDĐ</span>
               <span><i class="am-dot" style="background:#2563EB"></i>Trường học</span>
               <span><i class="am-dot" style="background:#D97706"></i>Chợ</span>
               <span><i class="am-dot" style="background:#7C3AED"></i>Khác</span>
             </div>
-            <span class="muted am-hint-text" id="am-map-hint">Chạm vào bản đồ để đặt tâm quét mới • Chạm vào ghim để xem chi tiết</span>
+            <div class="am-zone-legend hidden" id="am-legend-zones">
+              <div class="am-zone-legend-title">CHÚ THÍCH QUY HOẠCH KHỐI</div>
+              <div class="am-zone-legend-items">
+                <span>🏪 Siêu thị (tâm)</span>
+                <span>◯ Vòng bán kính khu vực</span>
+                <span>• Cứ điểm (chợ, trường, đối thủ...)</span>
+                <span>🔢 Mỗi khối một màu — số trên bản đồ trùng số thẻ khối</span>
+              </div>
+              <div class="am-zone-legend-note" id="am-zone-grid-note">Khu vực chia theo lưới ô ~200m: một ô chỉ thuộc một khối nên các khối không đè lên nhau. Ranh giới để định hướng truyền thông – không phải ranh giới hành chính.</div>
+            </div>
+            <span class="muted am-hint-text" id="am-map-hint">Kéo thả ghim 🏪 hoặc bấm “🎯 Đổi tâm” để dời điểm quét • Chạm ghim để xem chi tiết</span>
           </div>
+        </div>
+
+        <!-- Khối Quy hoạch khu vực / Khối truyền thông -->
+        <div id="am-zones-panel" class="am-zones-panel hidden">
+          <div class="am-zone-kpi-grid">
+            <div class="am-zone-kpi">
+              <strong id="am-zkpi-blocks">0</strong>
+              <span>khối truyền thông</span>
+            </div>
+            <div class="am-zone-kpi">
+              <strong id="am-zkpi-pois">0</strong>
+              <span>cứ điểm</span>
+            </div>
+            <div class="am-zone-kpi">
+              <strong id="am-zkpi-area">0 km²</strong>
+              <span>diện tích phủ</span>
+            </div>
+            <div class="am-zone-kpi">
+              <strong id="am-zkpi-staff">0/0</strong>
+              <span>người phụ trách</span>
+            </div>
+          </div>
+
+          <div class="admin-card am-zones-card">
+            <div id="am-zone-quick-grid" class="am-zone-quick-grid"></div>
+            <div class="am-zone-action-row">
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-am-auto-zones">🪄 Chia lại khối</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-am-new-zone">✏️ Vẽ khối mới</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-am-copy-zones">📋 Copy kế hoạch</button>
+            </div>
+          </div>
+
+          <div class="am-zone-subtabs" id="am-zone-subtabs">
+            <button type="button" class="am-zone-subtab active" data-zsub="blocks">Khối <span id="am-zsub-blocks">0</span></button>
+            <button type="button" class="am-zone-subtab" data-zsub="pois">Cứ điểm <span id="am-zsub-pois">0</span></button>
+            <button type="button" class="am-zone-subtab" data-zsub="staff">Người phụ trách <span id="am-zsub-staff">0</span></button>
+          </div>
+          <div id="am-zone-subcontent" class="am-zone-subcontent"></div>
         </div>
 
         <!-- 6 Thẻ KPI Tổng Hợp (Chạm mở danh sách chi tiết) -->
@@ -1212,6 +1294,112 @@
       <div class="modal-foot">
         <button type="button" class="btn btn-danger-outline btn-sm" id="btn-am-clear-ggkey">Xóa Key</button>
         <button type="button" class="btn btn-primary" id="btn-am-save-ggkey">Lưu Key</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Sửa thông tin Khối & Lên kế hoạch truyền thông -->
+  <div id="am-zone-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close="am-zone-modal"></div>
+    <div class="modal-dialog modal-md">
+      <div class="modal-head">
+        <h3 id="am-zone-modal-title">✏️ Thiết lập Khối &amp; Kế hoạch</h3>
+        <button class="icon-btn" data-close="am-zone-modal" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="am-z-id" />
+        <div class="field">
+          <label for="am-z-name">Tên khối khu vực</label>
+          <input id="am-z-name" type="text" maxlength="120" placeholder="VD: Khu Nghĩa Lộ, Chợ Quảng Ngãi..." />
+        </div>
+        <div class="am-z-form-grid">
+          <div class="field">
+            <label for="am-z-priority">Mức ưu tiên</label>
+            <select id="am-z-priority">
+              <option value="A">Ưu tiên A (Trọng điểm)</option>
+              <option value="B">Ưu tiên B (Trung bình)</option>
+              <option value="C">Ưu tiên C (Bổ sung)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="am-z-status">Trạng thái kế hoạch</label>
+            <select id="am-z-status">
+              <option value="chua_trien_khai">Chưa triển khai</option>
+              <option value="dang_trien_khai">Đang triển khai</option>
+              <option value="hoan_thanh">Hoàn thành</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label>Màu hiển thị trên bản đồ</label>
+          <div id="am-z-color-swatches" class="am-z-color-swatches"></div>
+        </div>
+        <div class="field">
+          <label for="am-z-staff">Người phụ trách (NV / PG)</label>
+          <input id="am-z-staff" type="text" maxlength="160" placeholder="VD: NV Lệ, PG Chi" />
+        </div>
+        <div class="am-z-form-grid">
+          <div class="field">
+            <label for="am-z-date">Ngày triển khai</label>
+            <input id="am-z-date" type="date" />
+          </div>
+          <div class="field">
+            <label for="am-z-shift">Khung giờ</label>
+            <input id="am-z-shift" type="text" maxlength="60" placeholder="VD: Sáng 07:00–09:00" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="am-z-flyers">Số tờ rơi dự kiến</label>
+          <input id="am-z-flyers" type="number" min="0" max="100000" step="50" placeholder="VD: 500" />
+        </div>
+        <div class="field">
+          <label for="am-z-notes">Kế hoạch / Ghi chú chi tiết</label>
+          <textarea id="am-z-notes" rows="3" maxlength="400" placeholder="Ghi chú tuyến phát, điểm nóng chợ/trường, đối thủ cần đánh mạnh..."></textarea>
+        </div>
+      </div>
+      <div class="modal-foot am-zone-modal-foot">
+        <button type="button" class="btn btn-danger-outline btn-sm" id="btn-am-z-delete">🗑️ Xóa</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-am-z-redraw">🎨 Sửa vùng</button>
+        <button type="button" class="btn btn-primary" id="btn-am-z-save" style="margin-left:auto">💾 Lưu kế hoạch</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Tự động chia lại khối theo lưới ô -->
+  <div id="am-auto-zones-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close="am-auto-zones-modal"></div>
+    <div class="modal-dialog modal-sm">
+      <div class="modal-head">
+        <h3>🪄 Chia khối tự động</h3>
+        <button class="icon-btn" data-close="am-auto-zones-modal" aria-label="Đóng">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted" style="margin-top:0">
+          Hệ thống sẽ chia toàn bộ vòng bán kính quanh siêu thị thành các khối lưới không chồng lấn, tự đặt tên theo cứ điểm nổi bật và gợi ý mức ưu tiên A/B/C.
+        </p>
+        <div class="field">
+          <label for="am-az-count">Số khối muốn chia</label>
+          <select id="am-az-count">
+            <option value="4">4 khối (4 hướng)</option>
+            <option value="6">6 khối</option>
+            <option value="8">8 khối</option>
+            <option value="10" selected>10 khối (Khuyên dùng)</option>
+            <option value="12">12 khối</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="am-az-grid">Kích thước mỗi ô lưới</label>
+          <select id="am-az-grid">
+            <option value="150">150m (Chi tiết cao — bán kính ≤ 2km)</option>
+            <option value="200" selected>200m (Chuẩn — bán kính 2–4km)</option>
+            <option value="300">300m (Rộng — bán kính 4–8km)</option>
+            <option value="500">500m (Toàn vùng — bán kính &gt; 8km)</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-ghost" data-close="am-auto-zones-modal">Hủy</button>
+        <button type="button" class="btn btn-primary" id="btn-am-az-confirm">🪄 Chia khối ngay</button>
       </div>
     </div>
   </div>

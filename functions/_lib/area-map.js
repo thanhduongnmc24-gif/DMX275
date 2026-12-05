@@ -281,7 +281,7 @@ export function mergeAndDedupePlaces(
     }
     if (minDist > radiusMeters) continue;
 
-    normalized.push({
+    const itemObj = {
       id: String(raw.id || `poi_${Math.round(lat * 100000)}_${Math.round(lng * 100000)}`),
       ten: String(raw.ten).trim(),
       dia_chi: String(raw.dia_chi || '').trim(),
@@ -290,7 +290,18 @@ export function mergeAndDedupePlaces(
       lng,
       khoang_cach_m: Math.round(minDist),
       nguon: String(raw.nguon || 'OSM'),
-    });
+    };
+    if (raw.place_id) itemObj.place_id = String(raw.place_id).slice(0, 140);
+    if (Array.isArray(raw.photo_refs) && raw.photo_refs.length) {
+      itemObj.photo_refs = raw.photo_refs.map((r) => String(r || '').trim()).filter(Boolean).slice(0, 3);
+    }
+    if (raw.image_url && /^https?:\/\//i.test(String(raw.image_url))) {
+      itemObj.image_url = String(raw.image_url).trim().slice(0, 300);
+    }
+    if (raw.wikimedia_commons) {
+      itemObj.wikimedia_commons = String(raw.wikimedia_commons).trim().slice(0, 180);
+    }
+    normalized.push(itemObj);
   }
 
   normalized.sort((a, b) => {
@@ -977,6 +988,8 @@ out center tags 420;`;
     const loai = classifyPlace(ten, diaChi, hint, strictTag, excludeKeywords);
     if (!loai) continue;
 
+    const osmImg = typeof tags.image === 'string' && /^https?:\/\//i.test(tags.image.trim()) ? tags.image.trim() : '';
+    const osmWc = typeof tags.wikimedia_commons === 'string' ? tags.wikimedia_commons.trim() : '';
     items.push({
       id: `osm_${el.type || 'n'}_${el.id || Math.round(la * 100000)}`,
       ten,
@@ -986,6 +999,8 @@ out center tags 420;`;
       lng: lo,
       khoang_cach_m: Math.round(kc),
       nguon: 'OSM',
+      ...(osmImg ? { image_url: osmImg } : {}),
+      ...(osmWc ? { wikimedia_commons: osmWc } : {}),
     });
   }
 
@@ -1040,8 +1055,13 @@ export async function queryGooglePlaces(
           const diaChi = String(row?.vicinity || '').trim();
           const loai = classifyPlace(ten, diaChi, q.hint, false, excludeKeywords);
           if (!loai) continue;
+          const photoRefs = Array.isArray(row?.photos)
+            ? row.photos.map((ph) => String(ph?.photo_reference || '').trim()).filter(Boolean).slice(0, 3)
+            : [];
           items.push({
             id: String(row.place_id || `gg_${Math.round(la * 100000)}_${Math.round(lo * 100000)}`),
+            place_id: row.place_id ? String(row.place_id) : '',
+            photo_refs: photoRefs,
             ten,
             dia_chi: diaChi,
             loai,
@@ -1060,29 +1080,271 @@ export async function queryGooglePlaces(
   return { items, ok: anyOk };
 }
 
+function parseDmsPart(deg, min, sec, dir) {
+  const d = Number(deg) + Number(min) / 60 + Number(sec) / 3600;
+  if (!Number.isFinite(d)) return NaN;
+  return /[SW]/i.test(dir) ? -d : d;
+}
+
+export function extractPlaceNameFromMapUrl(raw) {
+  let txt = String(raw || '').trim();
+  if (!txt) return '';
+  try {
+    txt = decodeURIComponent(txt);
+  } catch {}
+  const m = txt.match(/\/maps\/place\/([^\/@?#]+)/i);
+  if (m && m[1]) {
+    const name = m[1].replace(/\+/g, ' ').trim();
+    if (name && !/^-?\d+\.\d+[,\s]+-?\d+\.\d+$/.test(name)) {
+      return name.slice(0, 140);
+    }
+  }
+  const qm = txt.match(/[?&](?:q|query)=([^&#]+)/i);
+  if (qm && qm[1]) {
+    const val = qm[1].replace(/\+/g, ' ').trim();
+    if (val && !/^-?\d+\.\d+[,\s]+-?\d+\.\d+$/.test(val) && !/^https?:/i.test(val)) {
+      return val.slice(0, 140);
+    }
+  }
+  return '';
+}
+
 export function parseDirectCoords(raw) {
   let txt = String(raw || '').trim();
   if (!txt) return null;
   try {
     txt = decodeURIComponent(txt);
   } catch {}
+
+  // Hỗ trợ tọa độ DMS: 15°07'34.5"N 108°48'09.9"E
+  const dms = txt.match(/(\d{1,2})°\s*(\d{1,2})['′]\s*(\d{1,2}(?:\.\d+)?)["″]?\s*([NS])[,\s]+(\d{1,3})°\s*(\d{1,2})['′]\s*(\d{1,2}(?:\.\d+)?)["″]?\s*([EW])/i);
+  if (dms) {
+    const lat = parseDmsPart(dms[1], dms[2], dms[3], dms[4]);
+    const lng = parseDmsPart(dms[5], dms[6], dms[7], dms[8]);
+    if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+      return { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) };
+    }
+  }
+
   const patterns = [
     /!3d(-?\d{1,2}\.\d{3,})!4d(-?\d{1,3}\.\d{3,})/,
-    /[?&](?:q|query|ll|center|destination)=(-?\d{1,2}\.\d{3,})[,\s+]+(-?\d{1,3}\.\d{3,})/,
+    /!2d(-?\d{1,3}\.\d{3,})!3d(-?\d{1,2}\.\d{3,})/,
+    /[?&](?:q|query|ll|sll|center|coordinate|destination)=(?:loc:)?(-?\d{1,2}\.\d{3,})[,\s+]+(-?\d{1,3}\.\d{3,})/,
     /@(-?\d{1,2}\.\d{3,}),(-?\d{1,3}\.\d{3,})/,
-    /^\s*(-?\d{1,2}\.\d{3,})\s*[,;\s]\s*(-?\d{1,3}\.\d{3,})\s*$/,
+    /(?:^|\s)(-?\d{1,2}\.\d{3,})\s*[,;\s]\s*(-?\d{1,3}\.\d{3,})(?:\s|$)/,
   ];
-  for (const re of patterns) {
-    const m = txt.match(re);
+  for (let i = 0; i < patterns.length; i++) {
+    const m = txt.match(patterns[i]);
     if (m) {
-      const lat = Number(m[1]);
-      const lng = Number(m[2]);
+      // Pattern index 1 là !2d<lng>!3d<lat>
+      const lat = Number(i === 1 ? m[2] : m[1]);
+      const lng = Number(i === 1 ? m[1] : m[2]);
       if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
         return { lat, lng };
       }
     }
   }
   return null;
+}
+
+export function extractFirstUrl(raw) {
+  const m = String(raw || '').match(/https?:\/\/[^\s<>"'\)]+/i);
+  return m ? m[0].replace(/[.,;!?]+$/, '') : '';
+}
+
+export function isMapShortOrShareUrl(urlStr) {
+  if (!urlStr) return false;
+  try {
+    const u = new URL(urlStr);
+    const host = u.hostname.toLowerCase();
+    return (
+      host === 'maps.app.goo.gl' ||
+      host === 'goo.gl' ||
+      host === 'g.co' ||
+      host === 'maps.google.com' ||
+      host === 'maps.apple.com' ||
+      (host.endsWith('.google.com') && u.pathname.startsWith('/maps')) ||
+      (host === 'google.com' && u.pathname.startsWith('/maps')) ||
+      (host.endsWith('.google.com.vn') && u.pathname.startsWith('/maps'))
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Giải mã link chia sẻ Google Maps / Apple Maps (kể cả link rút gọn maps.app.goo.gl, goo.gl/maps)
+ * để lấy chính xác tọa độ (lat, lng) và tên siêu thị.
+ */
+export async function resolveMapLink(rawText, fetchImpl = fetch) {
+  const urlStr = extractFirstUrl(rawText);
+  if (!urlStr || !isMapShortOrShareUrl(urlStr)) return null;
+
+  // Thử parse trực tiếp trước khi fetch
+  const direct = parseDirectCoords(urlStr);
+  if (direct) {
+    return {
+      lat: direct.lat,
+      lng: direct.lng,
+      name: extractPlaceNameFromMapUrl(urlStr),
+      resolved_url: urlStr,
+    };
+  }
+
+  let currentUrl = urlStr;
+  let lastHtml = '';
+  try {
+    for (let hop = 0; hop < 5; hop++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      const res = await fetchImpl(currentUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
+          'Accept-Language': 'vi-VN,vi;q=0.9,en;q=0.8',
+        },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+
+      const loc = res.headers?.get?.('location') || '';
+      if (loc) {
+        const nextUrl = new URL(loc, currentUrl).toString();
+        const coordsFromLoc = parseDirectCoords(nextUrl);
+        if (coordsFromLoc) {
+          return {
+            lat: coordsFromLoc.lat,
+            lng: coordsFromLoc.lng,
+            name: extractPlaceNameFromMapUrl(nextUrl),
+            resolved_url: nextUrl,
+          };
+        }
+        currentUrl = nextUrl;
+        continue;
+      }
+
+      if (res.url && res.url !== currentUrl) {
+        const coordsFromResUrl = parseDirectCoords(res.url);
+        if (coordsFromResUrl) {
+          return {
+            lat: coordsFromResUrl.lat,
+            lng: coordsFromResUrl.lng,
+            name: extractPlaceNameFromMapUrl(res.url),
+            resolved_url: res.url,
+          };
+        }
+        currentUrl = res.url;
+      }
+
+      if (res.ok) {
+        lastHtml = (await res.text().catch(() => '')).slice(0, 65000);
+      }
+      break;
+    }
+  } catch {
+    // Bỏ qua lỗi mạng/timeout
+  }
+
+  // Fallback: trích tọa độ & tên từ HTML (meta og:url / og:title / link maps)
+  if (lastHtml) {
+    const ogUrl = lastHtml.match(/property=["']og:url["'][^>]*content=["']([^"']+)["']/i)?.[1]
+      || lastHtml.match(/content=["']([^"']+)["'][^>]*property=["']og:url["']/i)?.[1]
+      || '';
+    const ogTitle = lastHtml.match(/property=["']og:title["'][^>]*content=["']([^"']+)["']/i)?.[1]
+      || lastHtml.match(/content=["']([^"']+)["'][^>]*property=["']og:title["']/i)?.[1]
+      || '';
+    const cleanTitle = ogTitle
+      .replace(/\s*[·\-–|]\s*Google Maps.*$/i, '')
+      .replace(/&amp;/g, '&')
+      .replace(/&#39;/g, "'")
+      .trim();
+
+    const fromOg = parseDirectCoords(ogUrl);
+    if (fromOg) {
+      return {
+        lat: fromOg.lat,
+        lng: fromOg.lng,
+        name: cleanTitle || extractPlaceNameFromMapUrl(ogUrl) || extractPlaceNameFromMapUrl(currentUrl),
+        resolved_url: ogUrl || currentUrl,
+      };
+    }
+
+    const fromHtml = parseDirectCoords(lastHtml);
+    if (fromHtml) {
+      return {
+        lat: fromHtml.lat,
+        lng: fromHtml.lng,
+        name: cleanTitle || extractPlaceNameFromMapUrl(currentUrl),
+        resolved_url: currentUrl,
+      };
+    }
+
+    if (cleanTitle) {
+      return {
+        lat: null,
+        lng: null,
+        name: cleanTitle,
+        resolved_url: currentUrl,
+      };
+    }
+  }
+
+  const fallbackName = extractPlaceNameFromMapUrl(currentUrl);
+  if (fallbackName) {
+    return { lat: null, lng: null, name: fallbackName, resolved_url: currentUrl };
+  }
+  return null;
+}
+
+const VALID_ZONE_PRIORITIES = new Set(['A', 'B', 'C']);
+const VALID_ZONE_STATUSES = new Set(['chua_trien_khai', 'dang_trien_khai', 'hoan_thanh']);
+const DEFAULT_ZONE_COLORS = [
+  '#EF4444', '#84CC16', '#3B82F6', '#D97706', '#EAB308',
+  '#06B6D4', '#EC4899', '#F97316', '#10B981', '#8B5CF6',
+  '#6366F1', '#14B8A6',
+];
+
+export function sanitizeZones(rawZones) {
+  if (!Array.isArray(rawZones)) return [];
+  const usedCells = new Set();
+  const out = [];
+  for (let i = 0; i < rawZones.length && out.length < 24; i++) {
+    const z = rawZones[i];
+    if (!z || typeof z !== 'object') continue;
+    const rawCells = Array.isArray(z.cells) ? z.cells : [];
+    const cleanCells = [];
+    for (const pair of rawCells) {
+      if (!Array.isArray(pair) || pair.length < 2) continue;
+      const gx = Math.round(Number(pair[0]));
+      const gy = Math.round(Number(pair[1]));
+      if (!Number.isFinite(gx) || !Number.isFinite(gy) || Math.abs(gx) > 120 || Math.abs(gy) > 120) continue;
+      const key = `${gx},${gy}`;
+      if (usedCells.has(key)) continue;
+      usedCells.add(key);
+      cleanCells.push([gx, gy]);
+      if (cleanCells.length >= 600) break;
+    }
+    const pri = String(z.uu_tien || 'B').toUpperCase();
+    const st = String(z.trang_thai || 'chua_trien_khai');
+    const mauRaw = String(z.mau || '').trim();
+    const mau = /^#[0-9a-fA-F]{6}$/.test(mauRaw) ? mauRaw : DEFAULT_ZONE_COLORS[out.length % DEFAULT_ZONE_COLORS.length];
+    out.push({
+      id: String(z.id || `zone_${Date.now()}_${i}`).trim().slice(0, 80),
+      so: out.length + 1,
+      ten: String(z.ten || `Khối ${out.length + 1}`).trim().slice(0, 120) || `Khối ${out.length + 1}`,
+      mau,
+      uu_tien: VALID_ZONE_PRIORITIES.has(pri) ? pri : 'B',
+      phu_trach: String(z.phu_trach || '').trim().slice(0, 160),
+      trang_thai: VALID_ZONE_STATUSES.has(st) ? st : 'chua_trien_khai',
+      ngay_ke_hoach: String(z.ngay_ke_hoach || '').trim().slice(0, 20),
+      khung_gio: String(z.khung_gio || '').trim().slice(0, 60),
+      so_to_roi: Math.max(0, Math.min(100000, Math.round(Number(z.so_to_roi || 0) || 0))),
+      ghi_chu: String(z.ghi_chu || '').trim().slice(0, 400),
+      cells: cleanCells,
+    });
+  }
+  return out;
 }
 
 /* ============================================================================
@@ -1128,6 +1390,9 @@ export function buildDefaultWorkspace() {
     route: null,
     sources: [],
     scanned_at: 0,
+    zones: [],
+    zone_origin: { lat: DEFAULT_CENTER.lat, lng: DEFAULT_CENTER.lng },
+    zone_grid_m: 200,
   };
 }
 
@@ -1156,6 +1421,11 @@ export async function loadMapWorkspaceState(env) {
   if (!Array.isArray(base.excluded_places)) base.excluded_places = [];
   if (!Array.isArray(base.places)) base.places = [];
   if (!Array.isArray(base.sources)) base.sources = [];
+  if (!Array.isArray(base.zones)) base.zones = [];
+  if (!base.zone_origin || !Number.isFinite(Number(base.zone_origin.lat)) || !Number.isFinite(Number(base.zone_origin.lng))) {
+    base.zone_origin = { lat: Number(base.center.lat), lng: Number(base.center.lng) };
+  }
+  base.zone_grid_m = Math.round(Math.max(100, Math.min(800, Number(base.zone_grid_m || 200))));
 
   return {
     ...base,
@@ -1185,6 +1455,11 @@ export async function saveMapWorkspaceState(env, user, nextState) {
     route: nextState.route || null,
     sources: Array.isArray(nextState.sources) ? nextState.sources.slice(0, 10) : [],
     scanned_at: Number(nextState.scanned_at || 0),
+    zones: sanitizeZones(nextState.zones),
+    zone_origin: nextState.zone_origin && Number.isFinite(Number(nextState.zone_origin.lat)) && Number.isFinite(Number(nextState.zone_origin.lng))
+      ? { lat: Number(nextState.zone_origin.lat), lng: Number(nextState.zone_origin.lng) }
+      : { lat: Number((nextState.center || DEFAULT_CENTER).lat), lng: Number((nextState.center || DEFAULT_CENTER).lng) },
+    zone_grid_m: Math.round(Math.max(100, Math.min(800, Number(nextState.zone_grid_m || 200)))),
   };
 
   await env.DB.prepare(
