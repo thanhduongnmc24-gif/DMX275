@@ -242,6 +242,7 @@ function enterApp() {
   $('nav-home').classList.toggle('hidden', isGuest);
   $('nav-new-post').classList.toggle('hidden', !canPost);
   $('nav-coupons').classList.toggle('hidden', isGuest);
+  $('nav-orders')?.classList.toggle('hidden', isGuest);
   $('nav-staff-schedule').classList.toggle('hidden', isGuest);
   $('nav-pg-schedule').classList.remove('hidden');
   $('nav-checkin').classList.remove('hidden');
@@ -259,6 +260,7 @@ function enterApp() {
   if (settingsTitle) settingsTitle.textContent = isGuest ? 'Cài đặt giao diện' : 'Cài đặt';
 
   loadAppSettings();
+  if (!isGuest && window.DMX275Orders) window.DMX275Orders.refreshOrdersBadge();
   handleRoute();
 }
 
@@ -269,6 +271,7 @@ function showView(viewId) {
     'view-detail',
     'view-admin',
     'view-coupons',
+    'view-orders',
     'view-staff-schedule',
     'view-pg-schedule',
     'view-checkin',
@@ -337,6 +340,13 @@ async function handleRoute() {
     showView('view-coupons');
     setActiveNav('coupons');
     await openCouponsView();
+    return;
+  }
+
+  if ((hash === '#orders' || hash.startsWith('#orders-')) && !isGuest) {
+    showView('view-orders');
+    setActiveNav('orders');
+    if (window.DMX275Orders) await window.DMX275Orders.openOrdersView();
     return;
   }
 
@@ -1239,6 +1249,10 @@ $('nav-settings').addEventListener('click', () => {
     refreshPushUI();
     syncExpiredCouponUI();
   }
+});
+$('nav-orders')?.addEventListener('click', () => {
+  closeDrawer();
+  window.location.hash = '#orders';
 });
 $('nav-staff-schedule')?.addEventListener('click', () => {
   closeDrawer();

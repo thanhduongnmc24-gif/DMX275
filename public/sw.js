@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dmx275-pwa-v28';
+const CACHE_NAME = 'dmx275-pwa-v29';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -8,6 +8,7 @@ const APP_SHELL = [
   '/app.js',
   '/portal-ops.js',
   '/area-map.js',
+  '/order-processing.js',
   '/manifest.json',
   '/icon-192.png',
   '/icon-512.png',
@@ -53,7 +54,7 @@ self.addEventListener('fetch', (event) => {
 // Nhận thông báo đẩy Web Push và hiển thị lên màn hình khóa điện thoại
 self.addEventListener('push', (event) => {
   let data = {
-    title: 'Bài viết mới trên DMX275',
+    title: 'Thông báo mới trên DMX275',
     body: 'Bấm để xem chi tiết.',
     url: '/',
   };
@@ -72,14 +73,14 @@ self.addEventListener('push', (event) => {
       body: data.body,
       icon: '/icon-192.png',
       badge: '/icon-192.png',
-      tag: data.postId ? `post-${data.postId}` : 'dmx275-post',
+      tag: data.tag || (data.postId ? `post-${data.postId}` : 'dmx275-post'),
       renotify: true,
       data: { url: data.url || '/' },
     })
   );
 });
 
-// Bấm vào thông báo -> mở thẳng đúng bài viết trong app PWA
+// Bấm vào thông báo -> mở thẳng đúng màn hình trong app PWA
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const targetUrl = (event.notification.data && event.notification.data.url) || '/';

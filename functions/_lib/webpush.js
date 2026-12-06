@@ -246,3 +246,65 @@ export async function notifyNewPost(env, post, authorId) {
 
   await Promise.allSettled(subs.map((sub) => sendPushToSubscription(env, sub, payload)));
 }
+
+export async function sendPushToUser(env, targetUserId, payload) {
+  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) return 0;
+  const uid = Number(targetUserId);
+  if (!Number.isInteger(uid) || uid <= 0) return 0;
+
+  await ensurePushTable(env);
+  const { results: subs } = await env.DB.prepare(
+    `SELECT ps.endpoint, ps.p256dh, ps.auth
+     FROM push_subscriptions ps
+     INNER JOIN users u ON u.id = ps.user_id
+     WHERE u.is_active = 1
+       AND ps.user_id = ?`
+  )
+    .bind(uid)
+    .all();
+
+  if (!subs || subs.length === 0) return 0;
+  await Promise.allSettled(subs.map((sub) => sendPushToSubscription(env, sub, payload)));
+  return subs.length;
+}
+
+export async function notifyOrderAssigned(env, order) {
+  if (!order || !order.assignee_id) return 0;
+  const parts = [`Từ: ${order.created_by_name || order.created_by_username || 'Nhân viên'}`];
+  if (order.order_type) parts.push(`Loại: ${order.order_type}`);
+  if (order.note) parts.push(`Ghi chú: ${String(order.note).slice(0, 120)}`);
+
+  return sendPushToUser(env, order.assignee_id, {
+    title: `Yêu cầu xử lý đơn: ${order.order_code}`,
+    body: parts.join(' • '),
+    url: '/#orders',
+    tag: `order-assigned-${order.id}`,
+  });
+}
+
+export async function notifyOrderCompleted(env, order) {
+  if (!order || !order.created_by) return 0;
+  const handlerName = order.handled_by_name || order.assignee_name || 'Người xử lý';
+  const parts = [`${handlerName} đã đánh dấu hoàn tất.`];
+  if (order.handler_note) {
+    parts.push(`Ghi chú: ${String(order.handler_note).slice(0, 140)}`);
+  }
+
+  return sendPushToUser(env, order.created_by, {
+    title: `Đã xử lý đơn: ${order.order_code}`,
+    body: parts.join(' '),
+    url: '/#orders',
+    tag: `order-done-${order.id}`,
+  });
+}
+
+export async function notifyOrderHandlerNote(env, order, actorName = '') {
+  if (!order || !order.created_by || !order.handler_note) return 0;
+  const sender = actorName || order.handled_by_name || order.assignee_name || 'Người xử lý';
+  return sendPushToUser(env, order.created_by, {
+    title: `Phản hồi đơn: ${order.order_code}`,
+    body: `${sender}: ${String(order.handler_note).slice(0, 160)}`,
+    url: '/#orders',
+    tag: `order-note-${order.id}-${Date.now()}`,
+  });
+}

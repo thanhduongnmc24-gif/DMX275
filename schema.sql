@@ -118,3 +118,29 @@ CREATE INDEX IF NOT EXISTS idx_staff_schedules_updated ON staff_schedules(update
 CREATE INDEX IF NOT EXISTS idx_pg_week_shifts_week ON pg_week_shifts(week_key);
 CREATE INDEX IF NOT EXISTS idx_checkins_created_at ON checkins(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_checkins_nhom ON checkins(nhom, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS order_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_code TEXT NOT NULL,
+  order_type TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'done')),
+  created_by INTEGER NOT NULL,
+  created_by_username TEXT NOT NULL DEFAULT '',
+  created_by_name TEXT NOT NULL DEFAULT '',
+  assignee_id INTEGER NOT NULL,
+  assignee_username TEXT NOT NULL DEFAULT '',
+  assignee_name TEXT NOT NULL DEFAULT '',
+  handler_note TEXT NOT NULL DEFAULT '',
+  handled_by INTEGER,
+  handled_by_name TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  handled_at INTEGER,
+  updated_at INTEGER NOT NULL,
+  FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (assignee_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_order_requests_created_at ON order_requests(created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_order_requests_assignee ON order_requests(assignee_id, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_order_requests_creator ON order_requests(created_by, created_at DESC);
