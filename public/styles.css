@@ -4122,3 +4122,117 @@ html[data-theme='dark-neon'] .pg-lock-bar.is-locked {
   background: rgba(239, 68, 68, 0.18);
   border-color: rgba(248, 113, 113, 0.5);
 }
+
+
+/* Nút & khung Copy mã đơn nổi bật, 1 chạm */
+.ord-row-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 7px;
+  border: 1px solid rgba(22, 89, 232, 0.35);
+  background: rgba(22, 89, 232, 0.1);
+  color: #1659e8;
+  font-size: 0.7rem;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.ord-row-copy-btn.copied {
+  border-color: #16a34a;
+  background: rgba(22, 163, 74, 0.18);
+  color: #15803d;
+}
+
+.ord-copy-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  margin-bottom: 9px;
+  border-radius: 10px;
+  border: 1.5px solid rgba(22, 89, 232, 0.38);
+  background: rgba(22, 89, 232, 0.08);
+  cursor: pointer;
+}
+
+.ord-copy-banner-code {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ord-copy-banner-lbl {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--muted, #64748b);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.ord-copy-banner-code code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.96rem;
+  font-weight: 800;
+  color: var(--title-color, #0f172a);
+  word-break: break-all;
+  line-height: 1.25;
+}
+
+.ord-copy-banner-btn {
+  padding: 8px 13px;
+  border-radius: 9px;
+  border: none;
+  background: linear-gradient(135deg, #1659e8, #2563eb);
+  color: #ffffff;
+  font-size: 0.82rem;
+  font-weight: 800;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.ord-copy-banner-btn.copied {
+  background: #16a34a;
+}
+
+.ord-expand-foot-end {
+  justify-content: flex-end;
+}
+
+html[data-theme='dark-neon'] .ord-row-copy-btn {
+  border-color: rgba(56, 189, 248, 0.5);
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+}
+
+html[data-theme='dark-neon'] .ord-row-copy-btn.copied {
+  border-color: #34d399;
+  background: rgba(16, 185, 129, 0.25);
+  color: #6ee7b7;
+}
+
+html[data-theme='dark-neon'] .ord-copy-banner {
+  border-color: rgba(56, 189, 248, 0.55);
+  background: rgba(56, 189, 248, 0.13);
+}
+
+html[data-theme='dark-neon'] .ord-copy-banner-code code {
+  color: #fde047;
+}
+
+html[data-theme='dark-neon'] .ord-copy-banner-btn {
+  background: linear-gradient(135deg, #0284c7, #38bdf8);
+  color: #081226;
+}
+
+html[data-theme='dark-neon'] .ord-copy-banner-btn.copied {
+  background: #10b981;
+  color: #ffffff;
+}

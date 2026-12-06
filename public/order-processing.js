@@ -277,6 +277,13 @@
 
       expandedHtml = `
         <div class="ord-expand-body">
+          <div class="ord-copy-banner" data-ord-copy="${escapeHtml(order.order_code)}" role="button" tabindex="0" title="Bấm để sao chép mã đơn">
+            <div class="ord-copy-banner-code">
+              <span class="ord-copy-banner-lbl">Mã đơn hàng</span>
+              <code>${escapeHtml(order.order_code)}</code>
+            </div>
+            <button type="button" class="btn ord-copy-banner-btn" data-ord-copy="${escapeHtml(order.order_code)}">📋 Copy</button>
+          </div>
           <div class="ord-expand-meta">
             <span><strong>Tạo lúc:</strong> ${escapeHtml(formatDate(order.created_at))}</span>
             ${isDone && order.handled_at ? `<span><strong>Xử lý lúc:</strong> ${escapeHtml(formatDate(order.handled_at))}${order.handled_by_name ? ` (${escapeHtml(order.handled_by_name)})` : ''}</span>` : ''}
@@ -285,10 +292,7 @@
           ${handlerNoteHtml}
           ${order.image_url ? `<div class="ord-attach-wrap"><img class="ord-attach-thumb" src="${escapeHtml(order.image_url)}" alt="Ảnh đính kèm đơn ${escapeHtml(order.order_code)}" data-ord-view-img="${escapeHtml(order.image_url)}" loading="lazy" /></div>` : ''}
           ${handlerBoxHtml}
-          <div class="ord-expand-foot">
-            <button type="button" class="btn btn-ghost btn-xs" data-ord-copy="${escapeHtml(order.order_code)}">📋 Copy mã đơn</button>
-            ${deleteBtn}
-          </div>
+          ${deleteBtn ? `<div class="ord-expand-foot ord-expand-foot-end">${deleteBtn}</div>` : ''}
         </div>`;
     }
 
@@ -298,6 +302,7 @@
           <div class="ord-row-line1">
             <div class="ord-line1-left">
               <code class="ord-code">${escapeHtml(order.order_code)}</code>
+              <button type="button" class="ord-row-copy-btn" data-ord-copy="${escapeHtml(order.order_code)}" title="Sao chép mã đơn">📋 Copy</button>
               ${typeBadge}
             </div>
             <div class="ord-line1-right">
@@ -547,13 +552,26 @@
       return;
     }
 
-    const copyBtn = e.target.closest('[data-ord-copy]');
-    if (copyBtn) {
+    const copyTarget = e.target.closest('[data-ord-copy]');
+    if (copyTarget) {
       e.stopPropagation();
-      const code = copyBtn.dataset.ordCopy || '';
+      const code = copyTarget.dataset.ordCopy || '';
       if (code) {
-        const ok = await copyTextToClipboard(code);
-        showToast(ok ? `Đã sao chép mã đơn: ${code}` : 'Không thể sao chép tự động.');
+        await copyTextToClipboard(code);
+        const btnEl = copyTarget.classList.contains('ord-copy-banner')
+          ? copyTarget.querySelector('.ord-copy-banner-btn')
+          : copyTarget;
+        if (btnEl) {
+          const prev = btnEl.dataset.origLabel || btnEl.textContent;
+          btnEl.dataset.origLabel = prev;
+          btnEl.textContent = '✅ Đã copy';
+          btnEl.classList.add('copied');
+          clearTimeout(btnEl._copyTimer);
+          btnEl._copyTimer = setTimeout(() => {
+            btnEl.textContent = prev;
+            btnEl.classList.remove('copied');
+          }, 1600);
+        }
       }
       return;
     }
