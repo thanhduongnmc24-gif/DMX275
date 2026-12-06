@@ -474,6 +474,7 @@
     canDelete: false,
     regWeekKind: 'current',
     regDraft: ['', '', '', '', '', '', ''],
+    regDraftGio: ['', '', '', '', '', '', ''],
     teamWeekKind: 'current',
     teamDayFilter: 'all',
     teamSearch: '',
@@ -589,14 +590,28 @@
     const wk = getPGWeek(pgState.regWeekKind);
     if (!ten || !wk) {
       pgState.regDraft = ['', '', '', '', '', '', ''];
+      pgState.regDraftGio = ['', '', '', '', '', '', ''];
       renderPGDaysList();
       return;
     }
     const row = (wk.rows || []).find((r) => normName(r.ten) === normName(ten));
     if (row && Array.isArray(row.days) && row.days.length === 7) {
       pgState.regDraft = row.days.map((d) => normalizePGShiftVal(d.ca));
+    pgState.regDraftGio = row.days.map((d, idx) => {
+      const ca = pgState.regDraft[idx];
+      const opt = PG_SHIFT_OPTIONS.find((o) => o.val === ca);
+      if (!ca || ca === 'OFF') return '';
+      return (d.gio && String(d.gio).trim()) || (opt ? opt.gio : '');
+    });
+      pgState.regDraftGio = row.days.map((d, idx) => {
+        const ca = pgState.regDraft[idx];
+        const opt = PG_SHIFT_OPTIONS.find((o) => o.val === ca);
+        if (!ca || ca === 'OFF') return '';
+        return (d.gio && String(d.gio).trim()) || (opt ? opt.gio : '');
+      });
     } else {
       pgState.regDraft = ['', '', '', '', '', '', ''];
+      pgState.regDraftGio = ['', '', '', '', '', '', ''];
     }
     renderPGDaysList();
   }
@@ -630,32 +645,91 @@
 
     container.innerHTML = '';
     const headers = wk.ngayHeaders || [];
+    const EDITABLE_TIME_SHIFTS = new Set(['SÁNG', 'CHIỀU', 'GÃY ( SÁNG VS CHIỀU)']);
+
     for (let d = 0; d < 7; d++) {
       const h = headers[d] || { thuDai: `Ngày ${d + 1}`, ngay: '' };
       const curVal = pgState.regDraft[d] || '';
       const optObj = PG_SHIFT_OPTIONS.find((o) => o.val === curVal);
+      const curGio = optObj
+        ? (curVal === 'OFF' ? optObj.gio : (pgState.regDraftGio[d] || optObj.gio))
+        : '';
+      const canEditTime = EDITABLE_TIME_SHIFTS.has(curVal);
 
       const card = document.createElement('div');
       card.className = 'pg-day-card';
-      card.innerHTML =
-        `<div class="pg-day-head">` +
-          `<span>${escapeHtml(h.thuDai)} (${escapeHtml(h.ngay)})</span>` +
-          `<span class="pg-day-time">${optObj ? escapeHtml(optObj.label + ' • ' + optObj.gio) : 'Chưa chọn'}</span>` +
-        `</div>` +
-        `<div class="pg-shift-btns"></div>`;
+      const head = document.createElement('div');
+      head.className = 'pg-day-head';
 
-      const wrap = card.querySelector('.pg-shift-btns');
+      const daySpan = document.createElement('span');
+      daySpan.textContent = `${h.thuDai} (${h.ngay})`;
+      head.appendChild(daySpan);
+
+      if (canEditTime && optObj) {
+        const timeBtn = document.createElement('button');
+        timeBtn.type = 'button';
+        timeBtn.className = 'pg-day-time pg-day-time-editable';
+        timeBtn.title = 'Bấm để sửa giờ làm';
+        timeBtn.innerHTML = `${escapeHtml(optObj.label)} • <strong>${escapeHtml(curGio)}</strong> <span class="pg-time-edit-ic">✎</span>`;
+        timeBtn.addEventListener('click', () => {
+          const inp = document.createElement('input');
+          inp.type = 'text';
+          inp.className = 'pg-time-edit-input';
+          inp.maxLength = 30;
+          inp.value = curGio;
+          inp.placeholder = optObj.gio;
+          let committed = false;
+          const commit = () => {
+            if (committed) return;
+            committed = true;
+            const next = inp.value.trim().slice(0, 30);
+            pgState.regDraftGio[d] = next || optObj.gio;
+            renderPGDaysList();
+          };
+          inp.addEventListener('blur', commit);
+          inp.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter') {
+              ev.preventDefault();
+              commit();
+            } else if (ev.key === 'Escape') {
+              committed = true;
+              renderPGDaysList();
+            }
+          });
+          timeBtn.replaceWith(inp);
+          inp.focus();
+          inp.select();
+        });
+        head.appendChild(timeBtn);
+      } else {
+        const timeSpan = document.createElement('span');
+        timeSpan.className = 'pg-day-time';
+        timeSpan.textContent = optObj ? `${optObj.label} • ${curGio}` : 'Chưa chọn';
+        head.appendChild(timeSpan);
+      }
+
+      card.appendChild(head);
+
+      const wrap = document.createElement('div');
+      wrap.className = 'pg-shift-btns';
       for (const opt of PG_SHIFT_OPTIONS) {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = `pg-shift-btn ${opt.cls}${curVal === opt.val ? ' active' : ''}`;
         b.textContent = opt.label;
         b.addEventListener('click', () => {
-          pgState.regDraft[d] = pgState.regDraft[d] === opt.val ? '' : opt.val;
+          if (pgState.regDraft[d] === opt.val) {
+            pgState.regDraft[d] = '';
+            pgState.regDraftGio[d] = '';
+          } else {
+            pgState.regDraft[d] = opt.val;
+            pgState.regDraftGio[d] = opt.val === 'OFF' ? '' : opt.gio;
+          }
           renderPGDaysList();
         });
         wrap.appendChild(b);
       }
+      card.appendChild(wrap);
       container.appendChild(card);
     }
   }
@@ -848,6 +922,7 @@
 
   $('btn-pg-clear-week')?.addEventListener('click', () => {
     pgState.regDraft = ['', '', '', '', '', '', ''];
+    pgState.regDraftGio = ['', '', '', '', '', '', ''];
     renderPGDaysList();
   });
 
@@ -874,7 +949,7 @@
         body: JSON.stringify({
           week_key: wk.weekKey,
           staff_name: ten,
-          shifts: pgState.regDraft,
+          shifts: pgState.regDraft.map((ca, idx) => ({ ca, gio: pgState.regDraftGio[idx] || '' })),
         }),
       });
       pgState.staff = res.staff || pgState.staff;

@@ -4036,3 +4036,52 @@ html[data-theme='dark-neon'] .ord-staff-check-item.selected {
   object-fit: cover;
   cursor: zoom-in;
 }
+
+
+/* Sửa giờ trực tiếp khi đăng ký ca PG */
+.pg-day-time-editable {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px dashed rgba(22, 89, 232, 0.45);
+  background: rgba(22, 89, 232, 0.08);
+  color: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pg-day-time-editable:active {
+  transform: scale(0.98);
+}
+
+.pg-time-edit-ic {
+  font-size: 0.78rem;
+  opacity: 0.8;
+}
+
+.pg-time-edit-input {
+  width: 122px;
+  padding: 3px 8px;
+  border-radius: 8px;
+  border: 1.5px solid #1659e8;
+  background: var(--card-bg, #ffffff);
+  color: var(--text, #0f172a);
+  font-size: 0.84rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+html[data-theme='dark-neon'] .pg-day-time-editable {
+  border-color: rgba(56, 189, 248, 0.55);
+  background: rgba(56, 189, 248, 0.14);
+  color: #fde047;
+}
+
+html[data-theme='dark-neon'] .pg-time-edit-input {
+  background: rgba(15, 18, 56, 0.92);
+  border-color: #38bdf8;
+  color: #fde047;
+}

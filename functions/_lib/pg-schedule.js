@@ -12,18 +12,19 @@ export const PG_SHIFT_TIME_MAP = {
   'ST #': 'ST khác',
 };
 
-export function normalizePGShiftValue(raw) {
+export function normalizePGShiftValue(raw, customGio = '') {
   const s = String(raw || '').trim();
   if (!s) return { ca: '', gio: '' };
+  const gioClean = String(customGio || '').trim().slice(0, 30);
   const up = s.toUpperCase();
-  if (up === 'SÁNG' || up === 'SANG') return { ca: 'SÁNG', gio: PG_SHIFT_TIME_MAP['SÁNG'] };
-  if (up === 'CHIỀU' || up === 'CHIEU') return { ca: 'CHIỀU', gio: PG_SHIFT_TIME_MAP['CHIỀU'] };
+  if (up === 'SÁNG' || up === 'SANG') return { ca: 'SÁNG', gio: gioClean || PG_SHIFT_TIME_MAP['SÁNG'] };
+  if (up === 'CHIỀU' || up === 'CHIEU') return { ca: 'CHIỀU', gio: gioClean || PG_SHIFT_TIME_MAP['CHIỀU'] };
   if (up.includes('GÃY') || up.includes('GAY')) {
-    return { ca: 'GÃY ( SÁNG VS CHIỀU)', gio: PG_SHIFT_TIME_MAP['GÃY ( SÁNG VS CHIỀU)'] };
+    return { ca: 'GÃY ( SÁNG VS CHIỀU)', gio: gioClean || PG_SHIFT_TIME_MAP['GÃY ( SÁNG VS CHIỀU)'] };
   }
   if (up === 'OFF') return { ca: 'OFF', gio: '' };
-  if (up.startsWith('ST')) return { ca: 'ST #', gio: PG_SHIFT_TIME_MAP['ST #'] };
-  return { ca: s.slice(0, 40), gio: '' };
+  if (up.startsWith('ST')) return { ca: 'ST #', gio: gioClean || PG_SHIFT_TIME_MAP['ST #'] };
+  return { ca: s.slice(0, 40), gio: gioClean };
 }
 
 export async function ensurePGAndCheckinTables(env) {

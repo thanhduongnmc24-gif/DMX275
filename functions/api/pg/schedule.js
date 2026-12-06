@@ -72,8 +72,10 @@ export async function onRequestPost(context) {
 
   const normalizedShifts = [];
   for (let d = 0; d < 7; d++) {
-    const val = typeof rawShifts[d] === 'string' ? rawShifts[d] : rawShifts[d]?.ca || '';
-    normalizedShifts.push(normalizePGShiftValue(val));
+    const item = rawShifts[d];
+    const val = typeof item === 'string' ? item : item?.ca || '';
+    const customGio = item && typeof item === 'object' ? item.gio || '' : '';
+    normalizedShifts.push(normalizePGShiftValue(val, customGio));
   }
 
   const now = Date.now();
