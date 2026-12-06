@@ -21,6 +21,8 @@ export async function ensureOrdersSchema(env) {
       order_code TEXT NOT NULL,
       order_type TEXT NOT NULL DEFAULT '',
       note TEXT NOT NULL DEFAULT '',
+      image_r2_key TEXT NOT NULL DEFAULT '',
+      image_size_bytes INTEGER NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'done')),
       created_by INTEGER NOT NULL,
       created_by_username TEXT NOT NULL DEFAULT '',
@@ -38,6 +40,20 @@ export async function ensureOrdersSchema(env) {
       FOREIGN KEY (assignee_id) REFERENCES users(id) ON DELETE CASCADE
     )`
   ).run();
+
+  // Tự động bổ sung cột ảnh cho bảng order_requests đã tạo trước đó (ZERO downtime)
+  const { results: cols } = await env.DB.prepare('PRAGMA table_info(order_requests)').all();
+  const colNames = new Set((cols || []).map((c) => c.name));
+  if (!colNames.has('image_r2_key')) {
+    await env.DB.prepare("ALTER TABLE order_requests ADD COLUMN image_r2_key TEXT NOT NULL DEFAULT ''")
+      .run()
+      .catch(() => {});
+  }
+  if (!colNames.has('image_size_bytes')) {
+    await env.DB.prepare('ALTER TABLE order_requests ADD COLUMN image_size_bytes INTEGER NOT NULL DEFAULT 0')
+      .run()
+      .catch(() => {});
+  }
 
   await env.DB.prepare(
     'CREATE INDEX IF NOT EXISTS idx_order_requests_created_at ON order_requests(created_at DESC, id DESC)'
@@ -163,11 +179,14 @@ export async function saveOrderHandlerIds(env, rawIds) {
 
 export function formatOrderRow(row) {
   if (!row) return null;
+  const r2Key = row.image_r2_key || '';
   return {
     id: row.id,
     order_code: row.order_code,
     order_type: row.order_type || '',
     note: row.note || '',
+    image_r2_key: r2Key,
+    image_url: r2Key ? `/api/images/${r2Key}` : '',
     status: row.status === 'done' ? 'done' : 'pending',
     created_by: row.created_by,
     created_by_username: row.created_by_username || '',

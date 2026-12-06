@@ -4,7 +4,7 @@
 (function () {
   const core = window.DMX275Core;
   if (!core) return;
-  const { state, $, escapeHtml, formatDate, showToast, apiFetch, copyTextToClipboard, normSearchStr } = core;
+  const { state, $, escapeHtml, formatDate, showToast, apiFetch, openLightbox, copyTextToClipboard, normSearchStr } = core;
 
   const LAST_ASSIGNEE_KEY = 'dmx275_last_order_assignee';
 
@@ -28,6 +28,8 @@
     adminStaff: [],
     adminSelectedIds: new Set(),
     adminSearch: '',
+    selectedImageFile: null,
+    selectedImageUrl: '',
     loading: false,
   };
 
@@ -42,6 +44,55 @@
     const d = new Date(Number(ms));
     const pad = (n) => (n < 10 ? '0' + n : '' + n);
     return `${pad(d.getHours())}:${pad(d.getMinutes())} ${pad(d.getDate())}/${pad(d.getMonth() + 1)}`;
+  }
+
+  async function compressOrderImage(file) {
+    if (!file || !file.type || !file.type.startsWith('image/')) return file;
+    try {
+      const bitmap = await createImageBitmap(file);
+      const maxDim = 1600;
+      let w = bitmap.width;
+      let h = bitmap.height;
+      if (w > maxDim || h > maxDim) {
+        if (w >= h) {
+          h = Math.round((h * maxDim) / w);
+          w = maxDim;
+        } else {
+          w = Math.round((w * maxDim) / h);
+          h = maxDim;
+        }
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(bitmap, 0, 0, w, h);
+      bitmap.close();
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', 0.82))
+        || await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+      if (blob && blob.size < file.size) {
+        const ext = blob.type === 'image/webp' ? 'webp' : 'jpg';
+        const base = String(file.name || 'order').replace(/\.[^.]+$/, '');
+        return new File([blob], `${base}.${ext}`, { type: blob.type });
+      }
+    } catch {
+      // Giữ nguyên file gốc nếu trình duyệt không nén được
+    }
+    return file;
+  }
+
+  function clearSelectedOrderImage() {
+    if (ordState.selectedImageUrl) {
+      try { URL.revokeObjectURL(ordState.selectedImageUrl); } catch {}
+    }
+    ordState.selectedImageFile = null;
+    ordState.selectedImageUrl = '';
+    const input = $('ord-image-input');
+    if (input) input.value = '';
+    const wrap = $('ord-image-preview-wrap');
+    if (wrap) wrap.classList.add('hidden');
+    const img = $('ord-image-preview');
+    if (img) img.src = '';
   }
 
   function updateNavOrdersBadge(pendingCount) {
@@ -154,7 +205,8 @@
       ? `<button type="button" class="btn btn-ord-done btn-xs ord-quick-btn" data-ord-action="toggle_expand" data-ord-id="${order.id}">Xử lý</button>`
       : '';
 
-    const noteDot = hasNotes ? '<span class="ord-note-dot" title="Có ghi chú">💬</span>' : '';
+    const imgDot = order.image_url ? '<span class="ord-note-dot" title="Có ảnh đính kèm">📷</span>' : '';
+    const noteDot = (hasNotes ? '<span class="ord-note-dot" title="Có ghi chú">💬</span>' : '') + imgDot;
     const timeText = isDone && order.handled_at
       ? `${formatShortDateTime(order.created_at)} • ✓${formatShortDateTime(order.handled_at)}`
       : formatShortDateTime(order.created_at);
@@ -227,6 +279,7 @@
           </div>
           ${creatorNoteHtml}
           ${handlerNoteHtml}
+          ${order.image_url ? `<div class="ord-attach-wrap"><img class="ord-attach-thumb" src="${escapeHtml(order.image_url)}" alt="Ảnh đính kèm đơn ${escapeHtml(order.order_code)}" data-ord-view-img="${escapeHtml(order.image_url)}" loading="lazy" /></div>` : ''}
           ${handlerBoxHtml}
           <div class="ord-expand-foot">
             <button type="button" class="btn btn-ghost btn-xs" data-ord-copy="${escapeHtml(order.order_code)}">📋 Copy mã đơn</button>
@@ -428,11 +481,24 @@
     }
 
     try {
-      const res = await apiFetch('/api/orders', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ order_code, order_type, note, assignee_id }),
-      });
+      let fetchOpts;
+      if (ordState.selectedImageFile) {
+        const compressed = await compressOrderImage(ordState.selectedImageFile);
+        const fd = new FormData();
+        fd.append('order_code', order_code);
+        fd.append('order_type', order_type);
+        fd.append('note', note);
+        fd.append('assignee_id', String(assignee_id));
+        fd.append('image', compressed);
+        fetchOpts = { method: 'POST', body: fd };
+      } else {
+        fetchOpts = {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ order_code, order_type, note, assignee_id }),
+        };
+      }
+      const res = await apiFetch('/api/orders', fetchOpts);
 
       try {
         localStorage.setItem(LAST_ASSIGNEE_KEY, String(assignee_id));
@@ -441,6 +507,7 @@
       if (codeInput) codeInput.value = '';
       if (typeInput) typeInput.value = '';
       if (noteInput) noteInput.value = '';
+      clearSelectedOrderImage();
 
       showToast(`Đã tạo đơn ${res.order.order_code} & gửi thông báo đến ${res.order.assignee_name}!`);
       await loadOrdersData(true);
@@ -458,6 +525,16 @@
   }
 
   async function handleCardActionClick(e) {
+    const viewImgEl = e.target.closest('[data-ord-view-img]');
+    if (viewImgEl) {
+      e.stopPropagation();
+      const src = viewImgEl.dataset.ordViewImg || '';
+      if (src && typeof openLightbox === 'function') {
+        openLightbox([{ url: src, filename: 'anh-don-hang.jpg' }], 0);
+      }
+      return;
+    }
+
     const copyBtn = e.target.closest('[data-ord-copy]');
     if (copyBtn) {
       e.stopPropagation();
@@ -547,6 +624,24 @@
     });
 
     $('ord-create-form')?.addEventListener('submit', handleCreateOrderSubmit);
+
+    $('ord-image-input')?.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) {
+        clearSelectedOrderImage();
+        return;
+      }
+      if (ordState.selectedImageUrl) {
+        try { URL.revokeObjectURL(ordState.selectedImageUrl); } catch {}
+      }
+      ordState.selectedImageFile = file;
+      ordState.selectedImageUrl = URL.createObjectURL(file);
+      const img = $('ord-image-preview');
+      if (img) img.src = ordState.selectedImageUrl;
+      $('ord-image-preview-wrap')?.classList.remove('hidden');
+    });
+
+    $('btn-ord-remove-img')?.addEventListener('click', clearSelectedOrderImage);
 
     $('btn-ord-paste-code')?.addEventListener('click', async () => {
       try {

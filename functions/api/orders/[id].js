@@ -71,7 +71,6 @@ export async function onRequestPatch(context) {
     }
     pushMode = 'note';
   } else if (hasHandlerNote) {
-    // Cập nhật ghi chú phản hồi
     if (nextHandlerNote && nextHandlerNote !== (existing.handler_note || '')) {
       pushMode = 'note';
     }
@@ -125,7 +124,9 @@ export async function onRequestDelete(context) {
     return jsonResponse({ error: 'ID yêu cầu không hợp lệ.' }, 400);
   }
 
-  const existing = await env.DB.prepare('SELECT id, created_by, status FROM order_requests WHERE id = ?')
+  const existing = await env.DB.prepare(
+    'SELECT id, created_by, status, image_r2_key FROM order_requests WHERE id = ?'
+  )
     .bind(id)
     .first();
   if (!existing) {
@@ -143,5 +144,8 @@ export async function onRequestDelete(context) {
   }
 
   await env.DB.prepare('DELETE FROM order_requests WHERE id = ?').bind(id).run();
+  if (existing.image_r2_key && env.BUCKET) {
+    await env.BUCKET.delete(existing.image_r2_key).catch(() => {});
+  }
   return jsonResponse({ ok: true, deleted_id: id });
 }

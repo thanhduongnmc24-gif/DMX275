@@ -1003,6 +1003,21 @@
                 ></textarea>
               </div>
 
+              <div class="field">
+                <label for="ord-image-input">Ảnh đính kèm <span class="muted">(có thể bỏ trống)</span></label>
+                <div class="ord-img-picker-row">
+                  <input
+                    id="ord-image-input"
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
+                  />
+                </div>
+                <div id="ord-image-preview-wrap" class="ord-img-preview-wrap hidden">
+                  <img id="ord-image-preview" src="" alt="Xem trước ảnh đơn" />
+                  <button type="button" class="ord-img-remove" id="btn-ord-remove-img" title="Bỏ ảnh">&times;</button>
+                </div>
+              </div>
+
               <div id="ord-form-msg" class="alert hidden"></div>
 
               <div class="ord-form-foot">

@@ -20,7 +20,7 @@ export async function onRequestGet(context) {
     !r2Key ||
     r2Key.includes('..') ||
     r2Key.includes('\\') ||
-    (!r2Key.startsWith('posts/') && !r2Key.startsWith('checkins/'))
+    (!r2Key.startsWith('posts/') && !r2Key.startsWith('checkins/') && !r2Key.startsWith('orders/'))
   ) {
     return new Response('Not Found', { status: 404 });
   }
@@ -38,9 +38,9 @@ export async function onRequestGet(context) {
     const auth = await requireAuth(request, env);
     if (auth.error) return auth.error;
 
-    // Tài khoản Khách (PG) tuyệt đối không được đọc ảnh bài viết nội bộ, và chỉ xem được ảnh check-in nhóm PG
+    // Tài khoản Khách (PG) tuyệt đối không được đọc ảnh bài viết/đơn nội bộ, và chỉ xem được ảnh check-in nhóm PG
     if (auth.user.role === 'guest') {
-      if (r2Key.startsWith('posts/')) {
+      if (r2Key.startsWith('posts/') || r2Key.startsWith('orders/')) {
         return new Response('Forbidden', { status: 403 });
       }
       if (r2Key.startsWith('checkins/')) {
