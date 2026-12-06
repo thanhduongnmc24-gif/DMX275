@@ -23,6 +23,10 @@ export async function onRequestGet(context) {
 
   await ensureOrdersSchema(env);
 
+  const handlers = await getConfiguredOrderHandlers(env);
+  const isAdmin = auth.user.role === 'admin';
+  const isHandler = handlers.some((h) => h.id === auth.user.id);
+
   const url = new URL(request.url);
   const scope = (url.searchParams.get('scope') || 'all').trim();
   const status = (url.searchParams.get('status') || 'ALL').trim();
@@ -32,10 +36,37 @@ export async function onRequestGet(context) {
   const where = [];
   const binds = [];
 
-  if (scope === 'assigned') {
-    where.push('assignee_id = ?');
-    binds.push(auth.user.id);
-  } else if (scope === 'mine') {
+  // Phân quyền xem danh sách đơn:
+  // - Admin: xem tất cả đơn
+  // - Người được chọn xử lý đơn: xem đơn gửi cho mình và đơn mình tạo
+  // - Nhân viên không phải người xử lý: CHỈ xem đơn do chính họ tạo
+  let statsWhereSql = '';
+  let statsWhereBinds = [];
+
+  if (isAdmin) {
+    if (scope === 'assigned') {
+      where.push('assignee_id = ?');
+      binds.push(auth.user.id);
+    } else if (scope === 'mine') {
+      where.push('created_by = ?');
+      binds.push(auth.user.id);
+    }
+  } else if (isHandler) {
+    statsWhereSql = 'WHERE (assignee_id = ? OR created_by = ?)';
+    statsWhereBinds = [auth.user.id, auth.user.id];
+    if (scope === 'assigned') {
+      where.push('assignee_id = ?');
+      binds.push(auth.user.id);
+    } else if (scope === 'mine') {
+      where.push('created_by = ?');
+      binds.push(auth.user.id);
+    } else {
+      where.push('(assignee_id = ? OR created_by = ?)');
+      binds.push(auth.user.id, auth.user.id);
+    }
+  } else {
+    statsWhereSql = 'WHERE created_by = ?';
+    statsWhereBinds = [auth.user.id];
     where.push('created_by = ?');
     binds.push(auth.user.id);
   }
@@ -55,7 +86,7 @@ export async function onRequestGet(context) {
 
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
 
-  const [ordersRes, handlers, statsRow] = await Promise.all([
+  const [ordersRes, statsRow] = await Promise.all([
     env.DB.prepare(
       `SELECT *
        FROM order_requests
@@ -65,7 +96,6 @@ export async function onRequestGet(context) {
     )
       .bind(...binds, limit)
       .all(),
-    getConfiguredOrderHandlers(env),
     env.DB.prepare(
       `SELECT
          COUNT(*) AS all_total,
@@ -75,16 +105,18 @@ export async function onRequestGet(context) {
          SUM(CASE WHEN assignee_id = ? AND status = 'pending' THEN 1 ELSE 0 END) AS assigned_pending,
          SUM(CASE WHEN created_by = ? THEN 1 ELSE 0 END) AS mine_total,
          SUM(CASE WHEN created_by = ? AND status = 'pending' THEN 1 ELSE 0 END) AS mine_pending
-       FROM order_requests`
+       FROM order_requests
+       ${statsWhereSql}`
     )
-      .bind(auth.user.id, auth.user.id, auth.user.id, auth.user.id)
+      .bind(auth.user.id, auth.user.id, auth.user.id, auth.user.id, ...statsWhereBinds)
       .first(),
   ]);
 
   return jsonResponse({
     orders: (ordersRes.results || []).map(formatOrderRow),
     handlers,
-    is_admin: auth.user.role === 'admin',
+    is_admin: isAdmin,
+    is_handler: isHandler,
     counts: {
       all: Number(statsRow?.all_total || 0),
       pending: Number(statsRow?.all_pending || 0),

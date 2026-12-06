@@ -11,6 +11,7 @@
   const ordState = {
     activeTab: 'create', // 'create' | 'list' | 'settings'
     onlyAssigned: false,
+    isHandler: false,
     statusFilter: 'ALL', // 'ALL' | 'pending' | 'done'
     search: '',
     expandedIds: new Set(),
@@ -203,7 +204,9 @@
 
     const quickHandleBtn = canHandle && !isDone
       ? `<button type="button" class="btn btn-ord-done btn-xs ord-quick-btn" data-ord-action="toggle_expand" data-ord-id="${order.id}">Xử lý</button>`
-      : '';
+      : (isCreator && !isDone
+        ? `<button type="button" class="btn btn-danger-outline btn-xs ord-quick-btn" data-ord-action="delete" data-ord-id="${order.id}" data-ord-code="${escapeHtml(order.order_code)}">Hủy</button>`
+        : '');
 
     const imgDot = order.image_url ? '<span class="ord-note-dot" title="Có ảnh đính kèm">📷</span>' : '';
     const noteDot = (hasNotes ? '<span class="ord-note-dot" title="Có ghi chú">💬</span>' : '') + imgDot;
@@ -225,7 +228,7 @@
         handlerBoxHtml = `
           <div class="ord-handler-box">
             <label class="ord-handler-label" for="ord-hnote-${order.id}">
-              Ghi chú gửi thông báo cho người tạo đơn (có thể để trống)
+              Ghi chú phản hồi cho người tạo đơn
             </label>
             <textarea
               id="ord-hnote-${order.id}"
@@ -267,8 +270,9 @@
           </div>`;
       }
 
+      const deleteLabel = isCreator && !isDone && !isAdmin ? '❌ Hủy yêu cầu' : '🗑️ Xóa đơn';
       const deleteBtn = canDelete
-        ? `<button type="button" class="btn btn-danger-outline btn-xs" data-ord-action="delete" data-ord-id="${order.id}">🗑️ Xóa đơn</button>`
+        ? `<button type="button" class="btn btn-danger-outline btn-xs" data-ord-action="delete" data-ord-id="${order.id}" data-ord-code="${escapeHtml(order.order_code)}">${deleteLabel}</button>`
         : '';
 
       expandedHtml = `
@@ -357,6 +361,14 @@
       ordState.orders = Array.isArray(data.orders) ? data.orders : [];
       ordState.handlers = Array.isArray(data.handlers) ? data.handlers : [];
       ordState.counts = data.counts || ordState.counts;
+      ordState.isHandler = Boolean(data.is_handler);
+      const canSeeAssignedFilter = Boolean(data.is_admin || data.is_handler);
+      if (!canSeeAssignedFilter) {
+        ordState.onlyAssigned = false;
+        const chk = $('ord-only-assigned');
+        if (chk) chk.checked = false;
+      }
+      $('ord-only-assigned-wrap')?.classList.toggle('hidden', !canSeeAssignedFilter);
       updateNavOrdersBadge(ordState.counts.assigned_pending);
       renderAssigneeSelect();
       renderOrdersList();
@@ -561,15 +573,20 @@
     }
 
     if (action === 'delete') {
-      if (!confirm('Xóa yêu cầu xử lý đơn này?')) return;
+      e.stopPropagation();
+      const code = actionEl.dataset.ordCode || '';
+      const msg = code
+        ? `Bạn chắc chắn muốn hủy/xóa yêu cầu đơn ${code}?`
+        : 'Bạn chắc chắn muốn hủy/xóa yêu cầu xử lý đơn này?';
+      if (!confirm(msg)) return;
       actionEl.disabled = true;
       try {
         await apiFetch(`/api/orders/${orderId}`, { method: 'DELETE' });
         ordState.expandedIds.delete(orderId);
-        showToast('Đã xóa yêu cầu xử lý đơn.');
+        showToast(code ? `Đã hủy yêu cầu đơn ${code}.` : 'Đã hủy yêu cầu xử lý đơn.');
         await loadOrdersData(true);
       } catch (err) {
-        showToast(err.message || 'Không thể xóa yêu cầu.');
+        showToast(err.message || 'Không thể hủy yêu cầu.');
         actionEl.disabled = false;
       }
       return;
