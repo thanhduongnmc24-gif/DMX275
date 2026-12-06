@@ -4236,3 +4236,23 @@ html[data-theme='dark-neon'] .ord-copy-banner-btn.copied {
   background: #10b981;
   color: #ffffff;
 }
+
+
+.ord-handler-subrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.ord-handler-subrow > .btn {
+  flex: 1 1 0;
+  justify-content: center;
+}
+
+.ord-done-main-btn {
+  width: 100%;
+  padding: 10px 14px;
+  font-size: 0.92rem;
+  font-weight: 800;
+}

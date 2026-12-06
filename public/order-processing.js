@@ -223,6 +223,11 @@
         ? `<div class="ord-note-box ord-note-handler"><span class="ord-note-title">Phản hồi xử lý:</span> ${escapeHtml(order.handler_note)}</div>`
         : '';
 
+      const deleteLabel = isCreator && !isDone && !isAdmin ? '❌ Hủy yêu cầu' : '🗑️ Xóa đơn';
+      const deleteInlineBtn = canDelete
+        ? `<button type="button" class="btn btn-danger-outline btn-sm" data-ord-action="delete" data-ord-id="${order.id}" data-ord-code="${escapeHtml(order.order_code)}">${deleteLabel}</button>`
+        : '';
+
       let handlerBoxHtml = '';
       if (canHandle && !isDone) {
         handlerBoxHtml = `
@@ -237,20 +242,21 @@
               maxlength="500"
               placeholder="VD: Đã xử lý xong, kiểm tra lại giúp nhé..."
             >${escapeHtml(order.handler_note || '')}</textarea>
-            <div class="ord-handler-actions">
-              <button type="button" class="btn btn-ord-done btn-sm" data-ord-action="complete" data-ord-id="${order.id}">
-                ✅ Đánh dấu đã xử lý
-              </button>
+            <div class="ord-handler-subrow">
               <button type="button" class="btn btn-ghost btn-sm" data-ord-action="notify_note" data-ord-id="${order.id}">
                 📩 Gửi ghi chú
               </button>
+              ${deleteInlineBtn}
             </div>
+            <button type="button" class="btn btn-ord-done btn-full ord-done-main-btn" data-ord-action="complete" data-ord-id="${order.id}">
+              ✅ Đánh dấu đã xử lý
+            </button>
           </div>`;
       } else if (canHandle && isDone) {
         handlerBoxHtml = `
           <div class="ord-handler-box">
             <label class="ord-handler-label" for="ord-hnote-${order.id}">
-              Gửi thêm ghi chú cho người tạo đơn (tùy chọn)
+              Ghi chú phản hồi cho người tạo đơn
             </label>
             <textarea
               id="ord-hnote-${order.id}"
@@ -259,20 +265,20 @@
               maxlength="500"
               placeholder="Nhập ghi chú nếu muốn gửi thêm thông báo..."
             >${escapeHtml(order.handler_note || '')}</textarea>
-            <div class="ord-handler-actions">
+            <div class="ord-handler-subrow">
               <button type="button" class="btn btn-primary btn-sm" data-ord-action="notify_note" data-ord-id="${order.id}">
                 📩 Gửi ghi chú
               </button>
-              <button type="button" class="btn btn-ghost btn-sm" data-ord-action="reopen" data-ord-id="${order.id}">
-                ↩️ Mở lại chưa xử lý
-              </button>
+              ${deleteInlineBtn}
             </div>
+            <button type="button" class="btn btn-ghost btn-full ord-done-main-btn" data-ord-action="reopen" data-ord-id="${order.id}">
+              ↩️ Mở lại chưa xử lý
+            </button>
           </div>`;
       }
 
-      const deleteLabel = isCreator && !isDone && !isAdmin ? '❌ Hủy yêu cầu' : '🗑️ Xóa đơn';
-      const deleteBtn = canDelete
-        ? `<button type="button" class="btn btn-danger-outline btn-xs" data-ord-action="delete" data-ord-id="${order.id}" data-ord-code="${escapeHtml(order.order_code)}">${deleteLabel}</button>`
+      const standaloneDeleteFoot = !canHandle && deleteInlineBtn
+        ? `<div class="ord-expand-foot ord-expand-foot-end">${deleteInlineBtn}</div>`
         : '';
 
       expandedHtml = `
@@ -292,7 +298,7 @@
           ${handlerNoteHtml}
           ${order.image_url ? `<div class="ord-attach-wrap"><img class="ord-attach-thumb" src="${escapeHtml(order.image_url)}" alt="Ảnh đính kèm đơn ${escapeHtml(order.order_code)}" data-ord-view-img="${escapeHtml(order.image_url)}" loading="lazy" /></div>` : ''}
           ${handlerBoxHtml}
-          ${deleteBtn ? `<div class="ord-expand-foot ord-expand-foot-end">${deleteBtn}</div>` : ''}
+          ${standaloneDeleteFoot}
         </div>`;
     }
 
