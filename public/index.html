@@ -916,21 +916,27 @@
 
       <!-- View: Xử lý đơn (Chỉ Nhân viên trở lên) -->
       <section id="view-orders" class="view-section hidden">
-        <div class="coupon-tabs" id="ord-subtabs">
-          <button type="button" class="coupon-tab active" data-ordtab="list">📋 Tạo &amp; Danh sách đơn</button>
-          <button type="button" class="coupon-tab" data-ordtab="assigned">📥 Gửi cho tôi <span class="ord-tab-badge" id="ord-assigned-badge">0</span></button>
-          <button type="button" class="coupon-tab hidden" data-ordtab="settings" id="ord-tab-settings">⚙️ Cài đặt</button>
+        <div class="ord-subtabs" id="ord-subtabs">
+          <button type="button" class="ord-subtab active" data-ordtab="create">
+            <span>➕ Tạo đơn</span>
+          </button>
+          <button type="button" class="ord-subtab" data-ordtab="list">
+            <span>📋 Danh sách</span>
+            <span class="ord-tab-badge hidden" id="ord-list-badge">0</span>
+          </button>
+          <button type="button" class="ord-subtab hidden" data-ordtab="settings" id="ord-tab-settings">
+            <span>⚙️ Cài đặt</span>
+          </button>
         </div>
 
-        <!-- Sub-tab 1: Tạo yêu cầu & Danh sách tất cả đơn -->
-        <div id="ord-panel-list">
+        <!-- Sub-tab 1: Tạo yêu cầu riêng -->
+        <div id="ord-panel-create">
           <div class="admin-card">
             <div class="admin-card-head">
               <div>
                 <h3>Tạo yêu cầu xử lý đơn</h3>
                 <p class="muted">Gửi mã đơn đến người phụ trách và nhận thông báo ngay khi hoàn tất.</p>
               </div>
-              <span class="ord-status ord-status-pending" id="ord-form-status">⏳ Chờ xử lý</span>
             </div>
 
             <div id="ord-no-handler-warn" class="alert alert-error hidden" style="margin-bottom:12px"></div>
@@ -982,7 +988,7 @@
                   <label>Tình trạng đơn</label>
                   <div class="ord-status-readonly">
                     <span class="ord-status ord-status-pending">⏳ Chờ xử lý</span>
-                    <span class="muted">Tự động cập nhật khi người xử lý xác nhận</span>
+                    <span class="muted">Tự cập nhật khi xử lý xong</span>
                   </div>
                 </div>
               </div>
@@ -1000,58 +1006,41 @@
               <div id="ord-form-msg" class="alert hidden"></div>
 
               <div class="ord-form-foot">
-                <button type="submit" class="btn btn-primary" id="btn-ord-submit">📤 Tạo yêu cầu</button>
+                <button type="submit" class="btn btn-primary btn-full" id="btn-ord-submit">📤 Tạo yêu cầu</button>
               </div>
             </form>
           </div>
+        </div>
 
-          <div class="admin-card">
-            <div class="admin-card-head">
+        <!-- Sub-tab 2: Danh sách đơn riêng (mỗi đơn gọn 2 hàng + nút tick Chỉ hiện đơn gửi cho tôi) -->
+        <div id="ord-panel-list" class="hidden">
+          <div class="admin-card ord-list-card">
+            <div class="admin-card-head" style="margin-bottom:10px">
               <div>
                 <h3>Danh sách xử lý đơn</h3>
-                <p class="muted" id="ord-list-stats">Tổng: 0 | Chờ xử lý: 0 | Đã xử lý: 0</p>
+                <p class="muted" id="ord-list-stats">Tổng: 0 | Chờ: 0 | Xong: 0</p>
               </div>
               <button type="button" class="btn btn-ghost btn-sm" id="btn-ord-reload">🔄 Tải lại</button>
             </div>
 
             <div class="ord-filter-bar">
-              <div class="ops-chip-wrap" id="ord-scope-chips">
-                <button type="button" class="ops-chip active" data-scope="all">Tất cả</button>
-                <button type="button" class="ops-chip" data-scope="assigned">📥 Gửi cho tôi (<span id="ord-scope-assigned-cnt">0</span>)</button>
-                <button type="button" class="ops-chip" data-scope="mine">📝 Tôi tạo</button>
+              <div class="ord-filter-top-row">
+                <label class="ord-only-assigned-check" for="ord-only-assigned">
+                  <input type="checkbox" id="ord-only-assigned" />
+                  <span>Chỉ hiện đơn gửi cho tôi (<strong id="ord-only-assigned-cnt">0</strong>)</span>
+                </label>
+
+                <div class="ops-chip-wrap" id="ord-status-chips">
+                  <button type="button" class="ops-chip active" data-status="ALL">Tất cả</button>
+                  <button type="button" class="ops-chip" data-status="pending">⏳ Chờ</button>
+                  <button type="button" class="ops-chip" data-status="done">✅ Xong</button>
+                </div>
               </div>
 
-              <div class="ops-chip-wrap" id="ord-status-chips">
-                <button type="button" class="ops-chip active" data-status="ALL">Mọi tình trạng</button>
-                <button type="button" class="ops-chip" data-status="pending">⏳ Chờ xử lý</button>
-                <button type="button" class="ops-chip" data-status="done">✅ Đã xử lý</button>
-              </div>
-
-              <input id="ord-search" type="search" placeholder="Tìm mã đơn, loại đơn, người tạo, người xử lý, ghi chú..." />
+              <input id="ord-search" type="search" placeholder="Tìm mã đơn, loại đơn, người tạo, người xử lý..." />
             </div>
 
             <div id="ord-list-container" class="ord-list"></div>
-          </div>
-        </div>
-
-        <!-- Sub-tab 2: Đơn gửi cho tôi -->
-        <div id="ord-panel-assigned" class="hidden">
-          <div class="admin-card">
-            <div class="admin-card-head">
-              <div>
-                <h3>Đơn được gửi cho tôi xử lý</h3>
-                <p class="muted" id="ord-assigned-stats">Chờ xử lý: 0 | Tổng đơn được giao: 0</p>
-              </div>
-              <button type="button" class="btn btn-ghost btn-sm" id="btn-ord-assigned-reload">🔄 Tải lại</button>
-            </div>
-
-            <div class="ops-chip-wrap" id="ord-assigned-status-chips" style="margin-bottom:12px">
-              <button type="button" class="ops-chip active" data-status="ALL">Tất cả</button>
-              <button type="button" class="ops-chip" data-status="pending">⏳ Chờ xử lý</button>
-              <button type="button" class="ops-chip" data-status="done">✅ Đã xử lý</button>
-            </div>
-
-            <div id="ord-assigned-container" class="ord-list"></div>
           </div>
         </div>
 
@@ -1060,11 +1049,11 @@
           <div class="admin-card">
             <div class="admin-card-head">
               <div>
-                <h3>Cài đặt danh sách Người xử lý đơn</h3>
+                <h3>Cài đặt Người xử lý đơn</h3>
                 <p class="muted" id="ord-admin-selected-count">Đang chọn: 0 người xử lý</p>
               </div>
               <div class="admin-head-btns">
-                <button type="button" class="btn btn-ghost btn-sm" id="btn-ord-select-all">Chọn tất cả</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-ord-select-all">Chọn hết</button>
                 <button type="button" class="btn btn-ghost btn-sm" id="btn-ord-clear-all">Bỏ chọn</button>
               </div>
             </div>
@@ -1080,7 +1069,7 @@
             <div id="ord-admin-staff-list" class="ord-staff-checklist"></div>
 
             <div class="ord-form-foot" style="margin-top:14px">
-              <button type="button" class="btn btn-primary" id="btn-ord-save-settings">💾 Lưu danh sách người xử lý</button>
+              <button type="button" class="btn btn-primary btn-full" id="btn-ord-save-settings">💾 Lưu danh sách người xử lý</button>
             </div>
           </div>
         </div>

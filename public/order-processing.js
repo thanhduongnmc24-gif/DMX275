@@ -1,5 +1,5 @@
 /* ============================================================================
- * DMX275 — Tab Xử lý đơn (Tạo yêu cầu, Nhận & Đánh dấu đã xử lý, Web Push, Cài đặt Admin)
+ * DMX275 — Tab Xử lý đơn (Tạo đơn riêng, Danh sách 2 hàng gọn + tick Gửi cho tôi, Cài đặt Admin)
  * ============================================================================ */
 (function () {
   const core = window.DMX275Core;
@@ -9,11 +9,11 @@
   const LAST_ASSIGNEE_KEY = 'dmx275_last_order_assignee';
 
   const ordState = {
-    activeTab: 'list', // 'list' | 'assigned' | 'settings'
-    scope: 'all', // 'all' | 'assigned' | 'mine'
+    activeTab: 'create', // 'create' | 'list' | 'settings'
+    onlyAssigned: false,
     statusFilter: 'ALL', // 'ALL' | 'pending' | 'done'
-    assignedStatusFilter: 'ALL', // 'ALL' | 'pending' | 'done'
     search: '',
+    expandedIds: new Set(),
     orders: [],
     handlers: [],
     counts: {
@@ -37,6 +37,13 @@
     return 'Nhân viên';
   }
 
+  function formatShortDateTime(ms) {
+    if (!ms) return '';
+    const d = new Date(Number(ms));
+    const pad = (n) => (n < 10 ? '0' + n : '' + n);
+    return `${pad(d.getHours())}:${pad(d.getMinutes())} ${pad(d.getDate())}/${pad(d.getMonth() + 1)}`;
+  }
+
   function updateNavOrdersBadge(pendingCount) {
     const n = Number(pendingCount || 0);
     const navBadge = $('nav-orders-badge');
@@ -44,14 +51,14 @@
       navBadge.textContent = n > 99 ? '99+' : String(n);
       navBadge.classList.toggle('hidden', n <= 0);
     }
-    const tabBadge = $('ord-assigned-badge');
+    const tabBadge = $('ord-list-badge');
     if (tabBadge) {
-      tabBadge.textContent = String(n);
-      tabBadge.classList.toggle('ord-badge-hot', n > 0);
+      tabBadge.textContent = n > 99 ? '99+' : String(n);
+      tabBadge.classList.toggle('hidden', n <= 0);
     }
-    const scopeBadge = $('ord-scope-assigned-cnt');
-    if (scopeBadge) {
-      scopeBadge.textContent = String(n);
+    const chkCount = $('ord-only-assigned-cnt');
+    if (chkCount) {
+      chkCount.textContent = String(n);
     }
   }
 
@@ -76,7 +83,7 @@
       if (warn) {
         const isAdmin = state.user && state.user.role === 'admin';
         warn.textContent = isAdmin
-          ? 'Bạn chưa chọn danh sách người xử lý. Hãy mở tab "⚙️ Cài đặt" ở trên để chọn tài khoản xử lý đơn.'
+          ? 'Bạn chưa chọn người xử lý. Hãy mở tab "Cài đặt" ở trên để tích chọn tài khoản xử lý đơn.'
           : 'Admin chưa cài đặt danh sách người xử lý đơn. Vui lòng liên hệ Admin.';
         warn.classList.remove('hidden');
       }
@@ -109,22 +116,22 @@
     if (tab === 'settings' && !isAdmin) tab = 'list';
     ordState.activeTab = tab;
 
-    document.querySelectorAll('#ord-subtabs .coupon-tab').forEach((btn) => {
+    document.querySelectorAll('#ord-subtabs .ord-subtab').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.ordtab === tab);
     });
 
+    $('ord-panel-create')?.classList.toggle('hidden', tab !== 'create');
     $('ord-panel-list')?.classList.toggle('hidden', tab !== 'list');
-    $('ord-panel-assigned')?.classList.toggle('hidden', tab !== 'assigned');
     $('ord-panel-settings')?.classList.toggle('hidden', tab !== 'settings');
 
     if (tab === 'settings' && isAdmin) {
       loadAdminOrderSettings();
-    } else {
-      renderOrdersLists();
+    } else if (tab === 'list') {
+      renderOrdersList();
     }
   }
 
-  function buildOrderCardHtml(order, opts = {}) {
+  function buildCompactOrderRowHtml(order) {
     const currentUser = state.user || {};
     const isDone = order.status === 'done';
     const isAssignee = Number(order.assignee_id) === Number(currentUser.id);
@@ -132,138 +139,131 @@
     const isCreator = Number(order.created_by) === Number(currentUser.id);
     const canHandle = isAssignee || isAdmin;
     const canDelete = isAdmin || (isCreator && !isDone);
-    const prefix = opts.prefix || 'all';
+    const isExpanded = ordState.expandedIds.has(order.id);
+    const hasNotes = Boolean(order.note || order.handler_note);
 
     const statusBadge = isDone
-      ? '<span class="ord-status ord-status-done">✅ Đã xử lý</span>'
-      : '<span class="ord-status ord-status-pending">⏳ Chờ xử lý</span>';
+      ? '<span class="ord-status ord-status-done">✅ Xong</span>'
+      : '<span class="ord-status ord-status-pending">⏳ Chờ</span>';
 
     const typeBadge = order.order_type
       ? `<span class="ord-type-tag">${escapeHtml(order.order_type)}</span>`
       : '';
 
-    const handledMeta = isDone && order.handled_at
-      ? `<div class="ord-meta-item ord-meta-done">
-           <span class="ord-meta-lbl">Hoàn tất:</span>
-           <strong>${escapeHtml(formatDate(order.handled_at))}</strong>
-           ${order.handled_by_name ? `<span>(${escapeHtml(order.handled_by_name)})</span>` : ''}
-         </div>`
+    const quickHandleBtn = canHandle && !isDone
+      ? `<button type="button" class="btn btn-ord-done btn-xs ord-quick-btn" data-ord-action="toggle_expand" data-ord-id="${order.id}">Xử lý</button>`
       : '';
 
-    const creatorNoteHtml = order.note
-      ? `<div class="ord-note-box ord-note-creator">
-           <span class="ord-note-title">Ghi chú yêu cầu:</span>
-           <span>${escapeHtml(order.note)}</span>
-         </div>`
-      : '';
+    const noteDot = hasNotes ? '<span class="ord-note-dot" title="Có ghi chú">💬</span>' : '';
+    const timeText = isDone && order.handled_at
+      ? `${formatShortDateTime(order.created_at)} • ✓${formatShortDateTime(order.handled_at)}`
+      : formatShortDateTime(order.created_at);
 
-    const handlerNoteHtml = order.handler_note
-      ? `<div class="ord-note-box ord-note-handler">
-           <span class="ord-note-title">Phản hồi người xử lý:</span>
-           <span>${escapeHtml(order.handler_note)}</span>
-         </div>`
-      : '';
+    let expandedHtml = '';
+    if (isExpanded) {
+      const creatorNoteHtml = order.note
+        ? `<div class="ord-note-box ord-note-creator"><span class="ord-note-title">Ghi chú tạo:</span> ${escapeHtml(order.note)}</div>`
+        : '';
+      const handlerNoteHtml = order.handler_note
+        ? `<div class="ord-note-box ord-note-handler"><span class="ord-note-title">Phản hồi xử lý:</span> ${escapeHtml(order.handler_note)}</div>`
+        : '';
 
-    let actionPanelHtml = '';
-    if (canHandle && !isDone) {
-      actionPanelHtml = `
-        <div class="ord-handler-box">
-          <label class="ord-handler-label" for="ord-hnote-${prefix}-${order.id}">
-            Ghi chú gửi thông báo cho người tạo đơn (có thể để trống)
-          </label>
-          <textarea
-            id="ord-hnote-${prefix}-${order.id}"
-            class="ord-hnote-input"
-            rows="2"
-            maxlength="500"
-            placeholder="VD: Đã xử lý xong, kiểm tra lại giúp nhé..."
-          >${escapeHtml(order.handler_note || '')}</textarea>
-          <div class="ord-handler-actions">
-            <button type="button" class="btn btn-ord-done btn-sm" data-ord-action="complete" data-ord-id="${order.id}" data-ord-prefix="${prefix}">
-              ✅ Đánh dấu đã xử lý
-            </button>
-            <button type="button" class="btn btn-ghost btn-sm" data-ord-action="notify_note" data-ord-id="${order.id}" data-ord-prefix="${prefix}">
-              📩 Gửi ghi chú
-            </button>
+      let handlerBoxHtml = '';
+      if (canHandle && !isDone) {
+        handlerBoxHtml = `
+          <div class="ord-handler-box">
+            <label class="ord-handler-label" for="ord-hnote-${order.id}">
+              Ghi chú gửi thông báo cho người tạo đơn (có thể để trống)
+            </label>
+            <textarea
+              id="ord-hnote-${order.id}"
+              class="ord-hnote-input"
+              rows="2"
+              maxlength="500"
+              placeholder="VD: Đã xử lý xong, kiểm tra lại giúp nhé..."
+            >${escapeHtml(order.handler_note || '')}</textarea>
+            <div class="ord-handler-actions">
+              <button type="button" class="btn btn-ord-done btn-sm" data-ord-action="complete" data-ord-id="${order.id}">
+                ✅ Đánh dấu đã xử lý
+              </button>
+              <button type="button" class="btn btn-ghost btn-sm" data-ord-action="notify_note" data-ord-id="${order.id}">
+                📩 Gửi ghi chú
+              </button>
+            </div>
+          </div>`;
+      } else if (canHandle && isDone) {
+        handlerBoxHtml = `
+          <div class="ord-handler-box">
+            <label class="ord-handler-label" for="ord-hnote-${order.id}">
+              Gửi thêm ghi chú cho người tạo đơn (tùy chọn)
+            </label>
+            <textarea
+              id="ord-hnote-${order.id}"
+              class="ord-hnote-input"
+              rows="2"
+              maxlength="500"
+              placeholder="Nhập ghi chú nếu muốn gửi thêm thông báo..."
+            >${escapeHtml(order.handler_note || '')}</textarea>
+            <div class="ord-handler-actions">
+              <button type="button" class="btn btn-primary btn-sm" data-ord-action="notify_note" data-ord-id="${order.id}">
+                📩 Gửi ghi chú
+              </button>
+              <button type="button" class="btn btn-ghost btn-sm" data-ord-action="reopen" data-ord-id="${order.id}">
+                ↩️ Mở lại chưa xử lý
+              </button>
+            </div>
+          </div>`;
+      }
+
+      const deleteBtn = canDelete
+        ? `<button type="button" class="btn btn-danger-outline btn-xs" data-ord-action="delete" data-ord-id="${order.id}">🗑️ Xóa đơn</button>`
+        : '';
+
+      expandedHtml = `
+        <div class="ord-expand-body">
+          <div class="ord-expand-meta">
+            <span><strong>Tạo lúc:</strong> ${escapeHtml(formatDate(order.created_at))}</span>
+            ${isDone && order.handled_at ? `<span><strong>Xử lý lúc:</strong> ${escapeHtml(formatDate(order.handled_at))}${order.handled_by_name ? ` (${escapeHtml(order.handled_by_name)})` : ''}</span>` : ''}
           </div>
-        </div>`;
-    } else if (canHandle && isDone) {
-      actionPanelHtml = `
-        <div class="ord-done-actions">
-          <button type="button" class="btn btn-ghost btn-sm" data-ord-action="toggle_followup" data-ord-id="${order.id}" data-ord-prefix="${prefix}">
-            📩 Gửi thêm ghi chú
-          </button>
-          <button type="button" class="btn btn-ghost btn-sm" data-ord-action="reopen" data-ord-id="${order.id}" data-ord-prefix="${prefix}">
-            ↩️ Mở lại chưa xử lý
-          </button>
-        </div>
-        <div class="ord-handler-box hidden" id="ord-followup-${prefix}-${order.id}">
-          <label class="ord-handler-label" for="ord-hnote-${prefix}-${order.id}">
-            Ghi chú gửi thông báo cho người tạo đơn
-          </label>
-          <textarea
-            id="ord-hnote-${prefix}-${order.id}"
-            class="ord-hnote-input"
-            rows="2"
-            maxlength="500"
-            placeholder="Nhập ghi chú gửi người tạo đơn..."
-          >${escapeHtml(order.handler_note || '')}</textarea>
-          <div class="ord-handler-actions">
-            <button type="button" class="btn btn-primary btn-sm" data-ord-action="notify_note" data-ord-id="${order.id}" data-ord-prefix="${prefix}">
-              📩 Gửi thông báo ghi chú
-            </button>
+          ${creatorNoteHtml}
+          ${handlerNoteHtml}
+          ${handlerBoxHtml}
+          <div class="ord-expand-foot">
+            <button type="button" class="btn btn-ghost btn-xs" data-ord-copy="${escapeHtml(order.order_code)}">📋 Copy mã đơn</button>
+            ${deleteBtn}
           </div>
         </div>`;
     }
 
-    const deleteBtn = canDelete
-      ? `<button type="button" class="btn btn-danger-outline btn-xs" data-ord-action="delete" data-ord-id="${order.id}" title="Xóa yêu cầu">Xóa</button>`
-      : '';
-
     return `
-      <article class="ord-card ${isDone ? 'ord-card-done' : 'ord-card-pending'} ${isAssignee && !isDone ? 'ord-card-mine-pending' : ''}" data-order-id="${order.id}">
-        <div class="ord-card-top">
-          <div class="ord-code-wrap">
-            <code class="ord-code">${escapeHtml(order.order_code)}</code>
-            <button type="button" class="btn btn-ghost btn-xs ord-copy-btn" data-ord-copy="${escapeHtml(order.order_code)}" title="Sao chép mã đơn">Copy</button>
-            ${typeBadge}
+      <article class="ord-row-card ${isDone ? 'ord-card-done' : 'ord-card-pending'} ${isAssignee && !isDone ? 'ord-card-mine-pending' : ''} ${isExpanded ? 'expanded' : ''}" data-order-id="${order.id}">
+        <div class="ord-row-head" data-ord-action="toggle_expand" data-ord-id="${order.id}">
+          <div class="ord-row-line1">
+            <div class="ord-line1-left">
+              <code class="ord-code">${escapeHtml(order.order_code)}</code>
+              ${typeBadge}
+            </div>
+            <div class="ord-line1-right">
+              ${quickHandleBtn}
+              ${statusBadge}
+            </div>
           </div>
-          <div class="ord-top-right">
-            ${statusBadge}
-            ${deleteBtn}
+          <div class="ord-row-line2">
+            <span class="ord-line2-people"><strong>${escapeHtml(order.created_by_name)}</strong> → <strong>${escapeHtml(order.assignee_name)}</strong></span>
+            <span class="ord-line2-right">${noteDot}<span class="ord-line2-time">${escapeHtml(timeText)}</span></span>
           </div>
         </div>
-
-        <div class="ord-meta-grid">
-          <div class="ord-meta-item">
-            <span class="ord-meta-lbl">Người tạo:</span>
-            <strong>${escapeHtml(order.created_by_name)}</strong>
-          </div>
-          <div class="ord-meta-item">
-            <span class="ord-meta-lbl">Người xử lý:</span>
-            <strong>${escapeHtml(order.assignee_name)}</strong>
-          </div>
-          <div class="ord-meta-item">
-            <span class="ord-meta-lbl">Ngày giờ tạo:</span>
-            <span>${escapeHtml(formatDate(order.created_at))}</span>
-          </div>
-          ${handledMeta}
-        </div>
-
-        ${creatorNoteHtml}
-        ${handlerNoteHtml}
-        ${actionPanelHtml}
+        ${expandedHtml}
       </article>`;
   }
 
-  function filterOrdersLocal(orders, { scope, status, search }) {
+  function filterOrdersLocal(orders) {
     const uid = Number(state.user?.id || 0);
-    const qNorm = normSearchStr(search || '');
+    const qNorm = normSearchStr(ordState.search || '');
     return (orders || []).filter((o) => {
-      if (scope === 'assigned' && Number(o.assignee_id) !== uid) return false;
-      if (scope === 'mine' && Number(o.created_by) !== uid) return false;
-      if (status === 'pending' && o.status !== 'pending') return false;
-      if (status === 'done' && o.status !== 'done') return false;
+      if (ordState.onlyAssigned && Number(o.assignee_id) !== uid) return false;
+      if (ordState.statusFilter === 'pending' && o.status !== 'pending') return false;
+      if (ordState.statusFilter === 'done' && o.status !== 'done') return false;
       if (qNorm) {
         const hay = normSearchStr(
           `${o.order_code} ${o.order_type} ${o.note} ${o.handler_note} ${o.created_by_name} ${o.assignee_name} ${o.handled_by_name}`
@@ -274,48 +274,25 @@
     });
   }
 
-  function renderOrdersLists() {
+  function renderOrdersList() {
     const statsEl = $('ord-list-stats');
     if (statsEl) {
       const c = ordState.counts;
-      statsEl.textContent = `Tổng: ${c.all} | Chờ xử lý: ${c.pending} | Đã xử lý: ${c.done}`;
+      statsEl.textContent = `Tổng: ${c.all} | Chờ: ${c.pending} | Xong: ${c.done}`;
     }
 
-    // 1. Danh sách chung (tab Tạo & Danh sách đơn)
     const listWrap = $('ord-list-container');
-    if (listWrap) {
-      const filtered = filterOrdersLocal(ordState.orders, {
-        scope: ordState.scope,
-        status: ordState.statusFilter,
-        search: ordState.search,
-      });
-      if (!filtered.length) {
-        listWrap.innerHTML = '<div class="empty-state">Chưa có yêu cầu xử lý đơn nào phù hợp.</div>';
-      } else {
-        listWrap.innerHTML = filtered.map((o) => buildOrderCardHtml(o, { prefix: 'all' })).join('');
-      }
+    if (!listWrap) return;
+
+    const filtered = filterOrdersLocal(ordState.orders);
+    if (!filtered.length) {
+      listWrap.innerHTML = ordState.onlyAssigned
+        ? '<div class="empty-state">Hiện chưa có đơn nào được gửi cho bạn.</div>'
+        : '<div class="empty-state">Chưa có yêu cầu xử lý đơn nào phù hợp.</div>';
+      return;
     }
 
-    // 2. Danh sách đơn gửi cho tôi (tab Đơn gửi cho tôi)
-    const assignedWrap = $('ord-assigned-container');
-    const assignedStats = $('ord-assigned-stats');
-    if (assignedStats) {
-      assignedStats.textContent = `Chờ xử lý: ${ordState.counts.assigned_pending} | Tổng đơn được giao: ${ordState.counts.assigned_total}`;
-    }
-    if (assignedWrap) {
-      const assignedFiltered = filterOrdersLocal(ordState.orders, {
-        scope: 'assigned',
-        status: ordState.assignedStatusFilter,
-        search: '',
-      });
-      if (!assignedFiltered.length) {
-        assignedWrap.innerHTML = '<div class="empty-state">Hiện chưa có đơn nào được gửi cho bạn.</div>';
-      } else {
-        assignedWrap.innerHTML = assignedFiltered
-          .map((o) => buildOrderCardHtml(o, { prefix: 'assigned' }))
-          .join('');
-      }
-    }
+    listWrap.innerHTML = filtered.map(buildCompactOrderRowHtml).join('');
   }
 
   async function loadOrdersData(silent = false) {
@@ -329,7 +306,7 @@
       ordState.counts = data.counts || ordState.counts;
       updateNavOrdersBadge(ordState.counts.assigned_pending);
       renderAssigneeSelect();
-      renderOrdersLists();
+      renderOrdersList();
     } catch (err) {
       if (!silent) showToast(err.message || 'Không thể tải danh sách xử lý đơn.');
     } finally {
@@ -361,9 +338,6 @@
     wrap.innerHTML = list
       .map((u) => {
         const checked = ordState.adminSelectedIds.has(u.id);
-        const label = u.display_name && u.display_name !== u.username
-          ? `${u.display_name} <span class="muted">(${u.username})</span>`
-          : escapeHtml(u.username);
         return `
           <label class="ord-staff-check-item ${checked ? 'selected' : ''}">
             <input type="checkbox" class="ord-staff-checkbox" value="${u.id}" ${checked ? 'checked' : ''} />
@@ -468,7 +442,7 @@
       if (typeInput) typeInput.value = '';
       if (noteInput) noteInput.value = '';
 
-      showToast(`Đã tạo yêu cầu đơn ${res.order.order_code} và gửi thông báo đến ${res.order.assignee_name}!`);
+      showToast(`Đã tạo đơn ${res.order.order_code} & gửi thông báo đến ${res.order.assignee_name}!`);
       await loadOrdersData(true);
     } catch (err) {
       if (msgEl) {
@@ -486,6 +460,7 @@
   async function handleCardActionClick(e) {
     const copyBtn = e.target.closest('[data-ord-copy]');
     if (copyBtn) {
+      e.stopPropagation();
       const code = copyBtn.dataset.ordCopy || '';
       if (code) {
         const ok = await copyTextToClipboard(code);
@@ -494,35 +469,36 @@
       return;
     }
 
-    const actionBtn = e.target.closest('[data-ord-action]');
-    if (!actionBtn) return;
+    const actionEl = e.target.closest('[data-ord-action]');
+    if (!actionEl) return;
 
-    const action = actionBtn.dataset.ordAction;
-    const orderId = Number(actionBtn.dataset.ordId || 0);
-    const prefix = actionBtn.dataset.ordPrefix || 'all';
+    const action = actionEl.dataset.ordAction;
+    const orderId = Number(actionEl.dataset.ordId || 0);
     if (!orderId) return;
 
-    if (action === 'toggle_followup') {
-      const box = $(`ord-followup-${prefix}-${orderId}`);
-      if (box) box.classList.toggle('hidden');
+    if (action === 'toggle_expand') {
+      if (ordState.expandedIds.has(orderId)) ordState.expandedIds.delete(orderId);
+      else ordState.expandedIds.add(orderId);
+      renderOrdersList();
       return;
     }
 
     if (action === 'delete') {
       if (!confirm('Xóa yêu cầu xử lý đơn này?')) return;
-      actionBtn.disabled = true;
+      actionEl.disabled = true;
       try {
         await apiFetch(`/api/orders/${orderId}`, { method: 'DELETE' });
+        ordState.expandedIds.delete(orderId);
         showToast('Đã xóa yêu cầu xử lý đơn.');
         await loadOrdersData(true);
       } catch (err) {
         showToast(err.message || 'Không thể xóa yêu cầu.');
-        actionBtn.disabled = false;
+        actionEl.disabled = false;
       }
       return;
     }
 
-    const noteEl = $(`ord-hnote-${prefix}-${orderId}`);
+    const noteEl = $(`ord-hnote-${orderId}`);
     const handler_note = noteEl ? noteEl.value.trim() : '';
 
     if (action === 'notify_note' && !handler_note) {
@@ -531,9 +507,9 @@
       return;
     }
 
-    const origText = actionBtn.textContent;
-    actionBtn.disabled = true;
-    actionBtn.textContent = 'Đang xử lý...';
+    const origText = actionEl.textContent;
+    actionEl.disabled = true;
+    actionEl.textContent = 'Đang xử lý...';
 
     try {
       const payload = { action };
@@ -547,6 +523,7 @@
       });
 
       if (action === 'complete') {
+        ordState.expandedIds.delete(orderId);
         showToast(`Đã đánh dấu xử lý xong đơn ${res.order.order_code} & gửi thông báo cho ${res.order.created_by_name}.`);
       } else if (action === 'notify_note') {
         showToast(`Đã gửi thông báo ghi chú đến ${res.order.created_by_name}.`);
@@ -556,8 +533,8 @@
       await loadOrdersData(true);
     } catch (err) {
       showToast(err.message || 'Cập nhật thất bại.');
-      actionBtn.disabled = false;
-      actionBtn.textContent = origText;
+      actionEl.disabled = false;
+      actionEl.textContent = origText;
     }
   }
 
@@ -565,7 +542,7 @@
     if (window._dmx275OrdersBound) return;
     window._dmx275OrdersBound = true;
 
-    document.querySelectorAll('#ord-subtabs .coupon-tab').forEach((btn) => {
+    document.querySelectorAll('#ord-subtabs .ord-subtab').forEach((btn) => {
       btn.addEventListener('click', () => setOrdSubTab(btn.dataset.ordtab));
     });
 
@@ -590,16 +567,10 @@
     });
 
     $('btn-ord-reload')?.addEventListener('click', () => loadOrdersData(false));
-    $('btn-ord-assigned-reload')?.addEventListener('click', () => loadOrdersData(false));
 
-    document.querySelectorAll('#ord-scope-chips .ops-chip').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        ordState.scope = btn.dataset.scope || 'all';
-        document.querySelectorAll('#ord-scope-chips .ops-chip').forEach((b) => {
-          b.classList.toggle('active', b === btn);
-        });
-        renderOrdersLists();
-      });
+    $('ord-only-assigned')?.addEventListener('change', (e) => {
+      ordState.onlyAssigned = Boolean(e.target.checked);
+      renderOrdersList();
     });
 
     document.querySelectorAll('#ord-status-chips .ops-chip').forEach((btn) => {
@@ -608,27 +579,16 @@
         document.querySelectorAll('#ord-status-chips .ops-chip').forEach((b) => {
           b.classList.toggle('active', b === btn);
         });
-        renderOrdersLists();
-      });
-    });
-
-    document.querySelectorAll('#ord-assigned-status-chips .ops-chip').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        ordState.assignedStatusFilter = btn.dataset.status || 'ALL';
-        document.querySelectorAll('#ord-assigned-status-chips .ops-chip').forEach((b) => {
-          b.classList.toggle('active', b === btn);
-        });
-        renderOrdersLists();
+        renderOrdersList();
       });
     });
 
     $('ord-search')?.addEventListener('input', (e) => {
       ordState.search = e.target.value || '';
-      renderOrdersLists();
+      renderOrdersList();
     });
 
     $('ord-list-container')?.addEventListener('click', handleCardActionClick);
-    $('ord-assigned-container')?.addEventListener('click', handleCardActionClick);
 
     $('ord-admin-search')?.addEventListener('input', (e) => {
       ordState.adminSearch = e.target.value || '';
@@ -664,9 +624,15 @@
     const isAdmin = state.user && state.user.role === 'admin';
     $('ord-tab-settings')?.classList.toggle('hidden', !isAdmin);
 
-    if (ordState.activeTab === 'settings' && !isAdmin) {
+    if (window.location.hash === '#orders-list') {
       ordState.activeTab = 'list';
+    } else if (ordState.activeTab === 'settings' && !isAdmin) {
+      ordState.activeTab = 'create';
     }
+
+    const chk = $('ord-only-assigned');
+    if (chk) chk.checked = ordState.onlyAssigned;
+
     setOrdSubTab(ordState.activeTab);
     await loadOrdersData(false);
   }

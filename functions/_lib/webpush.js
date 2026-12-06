@@ -277,7 +277,7 @@ export async function notifyOrderAssigned(env, order) {
   return sendPushToUser(env, order.assignee_id, {
     title: `Yêu cầu xử lý đơn: ${order.order_code}`,
     body: parts.join(' • '),
-    url: '/#orders',
+    url: '/#orders-list',
     tag: `order-assigned-${order.id}`,
   });
 }
@@ -293,7 +293,7 @@ export async function notifyOrderCompleted(env, order) {
   return sendPushToUser(env, order.created_by, {
     title: `Đã xử lý đơn: ${order.order_code}`,
     body: parts.join(' '),
-    url: '/#orders',
+    url: '/#orders-list',
     tag: `order-done-${order.id}`,
   });
 }
@@ -304,7 +304,7 @@ export async function notifyOrderHandlerNote(env, order, actorName = '') {
   return sendPushToUser(env, order.created_by, {
     title: `Phản hồi đơn: ${order.order_code}`,
     body: `${sender}: ${String(order.handler_note).slice(0, 160)}`,
-    url: '/#orders',
+    url: '/#orders-list',
     tag: `order-note-${order.id}-${Date.now()}`,
   });
 }
