@@ -10,7 +10,7 @@ export async function onRequestPost(context) {
   try {
     const user = await getSessionUser(request, env);
     // Thu hồi ngay JWT trên mọi thiết bị cho Admin / Nhân viên; với Khách (PG) dùng chung thì chỉ đăng xuất thiết bị này
-    if (user?.id && user.role !== 'guest') {
+    if (user?.id && user.role !== 'guest' && user.role !== 'pg_manager') {
       await bumpTokenVersion(env, user.id);
     }
   } catch {

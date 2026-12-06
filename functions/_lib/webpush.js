@@ -228,7 +228,7 @@ export async function notifyNewPost(env, post, authorId) {
      INNER JOIN users u ON u.id = ps.user_id
      WHERE u.is_active = 1
        AND u.role != 'guest'
-       AND COALESCE(u.account_type, '') != 'guest'
+       AND COALESCE(u.account_type, '') NOT IN ('guest', 'pg_manager')
        AND ps.user_id != ?`
   )
     .bind(authorId)

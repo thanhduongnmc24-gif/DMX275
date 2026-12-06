@@ -4085,3 +4085,40 @@ html[data-theme='dark-neon'] .pg-time-edit-input {
   border-color: #38bdf8;
   color: #fde047;
 }
+
+
+/* Thanh khóa/mở đăng ký lịch PG dành cho Quản lý PG */
+.pg-lock-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(22, 163, 74, 0.35);
+  background: rgba(22, 163, 74, 0.08);
+}
+
+.pg-lock-bar.is-locked {
+  border-color: rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.1);
+}
+
+.pg-lock-bar-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.84rem;
+}
+
+html[data-theme='dark-neon'] .pg-lock-bar {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(52, 211, 153, 0.4);
+}
+
+html[data-theme='dark-neon'] .pg-lock-bar.is-locked {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(248, 113, 113, 0.5);
+}

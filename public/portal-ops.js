@@ -35,6 +35,8 @@
     suggestedWeeks: null,
     canManage: false,
     canDelete: false,
+    isPGManager: false,
+    registrationLock: { locked: false, locked_by_name: '', locked_at: 0 },
     selectedWeek: '',
     deptFilter: 'ALL',
     search: '',
@@ -90,7 +92,7 @@
   }
 
   async function openStaffSchedule(weekKey = '') {
-    if (!state.user || state.user.role === 'guest') return;
+    if (!state.user || state.user.role === 'guest' || state.user.role === 'pg_manager') return;
     try {
       const qs = weekKey ? `?week=${encodeURIComponent(weekKey)}` : '';
       const data = await apiFetch(`/api/schedules/staff${qs}`);
@@ -506,7 +508,7 @@
   function switchPGSubtab(tab) {
     if (tab === 'manage' && !pgState.canManage) tab = 'register';
     pgState.subtab = tab;
-    document.querySelectorAll('#pg-subtabs .coupon-tab').forEach((b) =>
+    document.querySelectorAll('#pg-subtabs .ord-subtab').forEach((b) =>
       b.classList.toggle('active', b.dataset.pgtab === tab)
     );
     $('pg-panel-register')?.classList.toggle('hidden', tab !== 'register');
@@ -523,6 +525,8 @@
       pgState.weeks = data.weeks || [];
       pgState.canManage = Boolean(data.can_manage_staff);
       pgState.canDelete = Boolean(data.can_delete_staff);
+      pgState.isPGManager = Boolean(data.is_pg_manager) || state.user?.role === 'pg_manager';
+      pgState.registrationLock = data.registration_lock || { locked: false, locked_by_name: '', locked_at: 0 };
 
       $('pg-tab-manage')?.classList.toggle('hidden', !pgState.canManage);
       if ($('pg-total-badge')) $('pg-total-badge').textContent = String(pgState.staff.length);
@@ -536,7 +540,61 @@
     }
   }
 
+  function isPGRegLockedForCurrentUser() {
+    return Boolean(pgState.registrationLock?.locked) && !pgState.isPGManager;
+  }
+
+  function renderPGLockUI() {
+    const lock = pgState.registrationLock || { locked: false };
+    const isLocked = Boolean(lock.locked);
+    const bar = $('pg-lock-bar');
+    const banner = $('pg-lock-banner');
+    const toggleBtn = $('btn-pg-toggle-lock');
+    const titleEl = $('pg-lock-bar-title');
+    const descEl = $('pg-lock-bar-desc');
+
+    if (bar) {
+      bar.classList.toggle('hidden', !pgState.isPGManager);
+      bar.classList.toggle('is-locked', isLocked);
+    }
+    if (titleEl && descEl && toggleBtn) {
+      if (isLocked) {
+        titleEl.textContent = '🔒 Đang KHÓA đăng ký lịch PG';
+        descEl.textContent = 'Các PG khác không thể đăng ký. Chỉ Quản lý PG mới có quyền sửa lịch.';
+        toggleBtn.textContent = '🔓 Mở lại đăng ký';
+        toggleBtn.className = 'btn btn-sm btn-primary';
+      } else {
+        titleEl.textContent = '🔓 Đang mở đăng ký lịch PG';
+        descEl.textContent = 'PG có thể tự chọn ca và lưu lịch làm việc.';
+        toggleBtn.textContent = '🔒 Khóa đăng ký';
+        toggleBtn.className = 'btn btn-sm btn-danger-outline';
+      }
+    }
+
+    if (banner) {
+      if (isLocked && !pgState.isPGManager) {
+        const who = lock.locked_by_name ? ` (${lock.locked_by_name})` : '';
+        banner.textContent = `🔒 Quản lý PG${who} đã khóa chức năng đăng ký lịch làm việc. Hiện tại chỉ Quản lý PG mới được sửa lịch.`;
+        banner.classList.remove('hidden');
+      } else {
+        banner.classList.add('hidden');
+      }
+    }
+
+    const lockedForMe = isPGRegLockedForCurrentUser();
+    const copyBtn = $('btn-pg-copy-other');
+    const clearBtn = $('btn-pg-clear-week');
+    const saveBtn = $('btn-pg-save');
+    if (copyBtn) copyBtn.disabled = lockedForMe;
+    if (clearBtn) clearBtn.disabled = lockedForMe;
+    if (saveBtn) {
+      saveBtn.disabled = lockedForMe;
+      saveBtn.textContent = lockedForMe ? '🔒 Đã khóa đăng ký lịch' : '✅ Lưu đăng ký ca làm việc';
+    }
+  }
+
   function renderPGRegisterSection() {
+    renderPGLockUI();
     const wCur = getPGWeek('current');
     const wNext = getPGWeek('next');
     document.querySelectorAll('#pg-week-selector .ops-seg-btn').forEach((btn) => {
@@ -574,7 +632,7 @@
 
     if (prevVal && pgState.staff.some((x) => x.ten === prevVal)) {
       sel.value = prevVal;
-    } else if (state.user && state.user.role === 'guest') {
+    } else if (state.user && (state.user.role === 'guest' || state.user.role === 'pg_manager')) {
       // Tự khớp tên PG nếu tên hiển thị của tài khoản PG trùng danh sách
       const autoMatch = pgState.staff.find(
         (x) => normName(x.ten) === normName(state.user.display_name)
@@ -654,7 +712,8 @@
       const curGio = optObj
         ? (curVal === 'OFF' ? optObj.gio : (pgState.regDraftGio[d] || optObj.gio))
         : '';
-      const canEditTime = EDITABLE_TIME_SHIFTS.has(curVal);
+      const lockedForMe = isPGRegLockedForCurrentUser();
+      const canEditTime = EDITABLE_TIME_SHIFTS.has(curVal) && !lockedForMe;
 
       const card = document.createElement('div');
       card.className = 'pg-day-card';
@@ -717,7 +776,9 @@
         b.type = 'button';
         b.className = `pg-shift-btn ${opt.cls}${curVal === opt.val ? ' active' : ''}`;
         b.textContent = opt.label;
+        if (lockedForMe) b.disabled = true;
         b.addEventListener('click', () => {
+          if (isPGRegLockedForCurrentUser()) return;
           if (pgState.regDraft[d] === opt.val) {
             pgState.regDraft[d] = '';
             pgState.regDraftGio[d] = '';
@@ -884,7 +945,32 @@
     });
   }
 
-  document.querySelectorAll('#pg-subtabs .coupon-tab').forEach((btn) => {
+  $('btn-pg-toggle-lock')?.addEventListener('click', async () => {
+    if (!pgState.isPGManager) return;
+    const nextLocked = !Boolean(pgState.registrationLock?.locked);
+    const confirmMsg = nextLocked
+      ? 'Khóa chức năng đăng ký lịch PG? Sau khi khóa, chỉ Quản lý PG mới sửa được lịch.'
+      : 'Mở lại chức năng đăng ký lịch PG cho mọi người?';
+    if (!confirm(confirmMsg)) return;
+    const btn = $('btn-pg-toggle-lock');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await apiFetch('/api/pg/schedule', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ locked: nextLocked }),
+      });
+      pgState.registrationLock = res.registration_lock || { locked: nextLocked };
+      renderPGRegisterSection();
+      showToast(nextLocked ? '🔒 Đã khóa đăng ký lịch PG.' : '🔓 Đã mở lại đăng ký lịch PG.');
+    } catch (err) {
+      showToast(err.message || 'Không thể cập nhật trạng thái khóa.');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  document.querySelectorAll('#pg-subtabs .ord-subtab').forEach((btn) => {
     btn.addEventListener('click', () => switchPGSubtab(btn.dataset.pgtab));
   });
   $('btn-pg-reload')?.addEventListener('click', () => openPGSchedule());
@@ -1072,7 +1158,7 @@
   async function openCheckin() {
     try {
       const data = await apiFetch('/api/checkins');
-      ciState.guestOnlyPG = Boolean(data.guest_only_pg) || state.user?.role === 'guest';
+      ciState.guestOnlyPG = Boolean(data.guest_only_pg) || state.user?.role === 'guest' || state.user?.role === 'pg_manager';
       ciState.staff = data.staff || { pg: [], nv: [] };
       ciState.history = data.history || [];
       ciState.schedule = data.schedule || null;
@@ -1604,8 +1690,9 @@
   // Nếu phiên đã được khôi phục sẵn trước khi portal-ops.js tải xong -> nạp đúng view hiện tại
   if (state.user) {
     const h = window.location.hash;
-    if (h === '#staff-schedule' && state.user.role !== 'guest') openStaffSchedule();
-    else if (h === '#pg-schedule' || state.user.role === 'guest') openPGSchedule();
+    const isGuestLike = state.user.role === 'guest' || state.user.role === 'pg_manager';
+    if (h === '#staff-schedule' && !isGuestLike) openStaffSchedule();
+    else if (h === '#pg-schedule' || isGuestLike) openPGSchedule();
     else if (h === '#checkin') openCheckin();
   }
 })();

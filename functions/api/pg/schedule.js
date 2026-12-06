@@ -1,15 +1,17 @@
 import { jsonResponse, requireAuth } from '../../_lib/auth.js';
 import {
   ensurePGAndCheckinTables,
+  getPGRegistrationLock,
   getPGTwoWeeksData,
   getTwoPGWeekMetas,
   normalizePGShiftValue,
+  setPGRegistrationLock,
 } from '../../_lib/pg-schedule.js';
 
 /**
  * GET /api/pg/schedule
- * - Cho phép cả 3 vai trò: Admin, Nhân viên thường và Khách (PG).
- * - Chỉ trả danh sách & lịch 2 tuần của PG từ Cloudflare D1 (tuyệt đối không trả dữ liệu Nhân viên).
+ * - Cho phép tất cả vai trò (Admin, Quản trị viên, Nhân viên, Khách PG, Quản lý PG).
+ * - Trả kèm trạng thái khóa đăng ký lịch PG.
  */
 export async function onRequestGet(context) {
   const { request, env } = context;
@@ -23,17 +25,55 @@ export async function onRequestGet(context) {
     auth.user.role === 'manager' ||
     (auth.user.role === 'user' && auth.user.can_post === 1);
   const canDelete = auth.user.role === 'admin';
-  const payload = await getPGTwoWeeksData(env);
+  const isPGManager = auth.user.role === 'pg_manager';
+
+  const [payload, lock] = await Promise.all([
+    getPGTwoWeeksData(env),
+    getPGRegistrationLock(env),
+  ]);
+
   return jsonResponse({
     ...payload,
     can_manage_staff: canManage,
     can_delete_staff: canDelete,
+    is_pg_manager: isPGManager,
+    can_lock_schedule: isPGManager,
+    registration_lock: lock,
+  });
+}
+
+/**
+ * PUT /api/pg/schedule
+ * - CHỈ Quản lý PG (pg_manager) được phép khóa hoặc mở lại chức năng đăng ký lịch PG.
+ */
+export async function onRequestPut(context) {
+  const { request, env } = context;
+  const auth = await requireAuth(request, env);
+  if (auth.error) return auth.error;
+
+  if (auth.user.role !== 'pg_manager') {
+    return jsonResponse(
+      { error: 'Chỉ tài khoản Quản lý PG mới có quyền khóa hoặc mở đăng ký lịch PG.' },
+      403
+    );
+  }
+
+  const body = await request.json().catch(() => null);
+  if (!body || typeof body.locked !== 'boolean') {
+    return jsonResponse({ error: 'Dữ liệu khóa lịch không hợp lệ.' }, 400);
+  }
+
+  const lock = await setPGRegistrationLock(env, body.locked, auth.user);
+  return jsonResponse({
+    ok: true,
+    registration_lock: lock,
   });
 }
 
 /**
  * POST /api/pg/schedule
- * - Lưu đăng ký ca 7 ngày cho 1 PG trong Tuần hiện tại hoặc Tuần tiếp theo trực tiếp trên Cloudflare D1.
+ * - Lưu đăng ký ca 7 ngày cho 1 PG.
+ * - Khi Quản lý PG đã KHÓA đăng ký lịch: CHỈ Quản lý PG mới được sửa & lưu lịch, mọi tài khoản khác bị chặn (403).
  */
 export async function onRequestPost(context) {
   const { request, env } = context;
@@ -41,6 +81,16 @@ export async function onRequestPost(context) {
   if (auth.error) return auth.error;
 
   await ensurePGAndCheckinTables(env);
+
+  const lock = await getPGRegistrationLock(env);
+  if (lock.locked && auth.user.role !== 'pg_manager') {
+    return jsonResponse(
+      {
+        error: `Quản lý PG (${lock.locked_by_name || 'Quản lý PG'}) đã khóa đăng ký lịch làm việc. Chỉ Quản lý PG mới được sửa lịch.`,
+      },
+      403
+    );
+  }
 
   const body = await request.json().catch(() => null);
   const weekKey = String(body?.week_key || '').trim();
@@ -110,6 +160,7 @@ export async function onRequestPost(context) {
     staff_name: pgRow.name,
     week_key: weekKey,
     updated_at: now,
+    registration_lock: lock,
     ...updated,
   });
 }

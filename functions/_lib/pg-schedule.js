@@ -177,3 +177,57 @@ export async function getPGTwoWeeksData(env) {
     weeks: [buildWeekBlock(metas.current), buildWeekBlock(metas.next)],
   };
 }
+
+
+const PG_LOCK_SETTING_KEY = 'pg_registration_lock';
+
+async function ensureAppSettingsTable(env) {
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL DEFAULT '',
+      updated_at INTEGER NOT NULL
+    )`
+  ).run();
+}
+
+export async function getPGRegistrationLock(env) {
+  await ensureAppSettingsTable(env);
+  const row = await env.DB.prepare('SELECT value, updated_at FROM app_settings WHERE key = ?')
+    .bind(PG_LOCK_SETTING_KEY)
+    .first();
+  if (!row || !row.value) {
+    return { locked: false, locked_by: null, locked_by_name: '', locked_at: 0 };
+  }
+  try {
+    const parsed = JSON.parse(row.value);
+    return {
+      locked: Boolean(parsed.locked),
+      locked_by: parsed.locked_by || null,
+      locked_by_name: String(parsed.locked_by_name || ''),
+      locked_at: Number(parsed.locked_at || row.updated_at || 0),
+    };
+  } catch {
+    return { locked: false, locked_by: null, locked_by_name: '', locked_at: 0 };
+  }
+}
+
+export async function setPGRegistrationLock(env, locked, user) {
+  await ensureAppSettingsTable(env);
+  const now = Date.now();
+  const actorName = user?.display_name || user?.username || 'Quản lý PG';
+  const payload = {
+    locked: Boolean(locked),
+    locked_by: user?.id || null,
+    locked_by_name: actorName,
+    locked_at: now,
+  };
+  await env.DB.prepare(
+    `INSERT INTO app_settings (key, value, updated_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+  )
+    .bind(PG_LOCK_SETTING_KEY, JSON.stringify(payload), now)
+    .run();
+  return payload;
+}

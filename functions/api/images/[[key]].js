@@ -39,7 +39,7 @@ export async function onRequestGet(context) {
     if (auth.error) return auth.error;
 
     // Tài khoản Khách (PG) tuyệt đối không được đọc ảnh bài viết/đơn nội bộ, và chỉ xem được ảnh check-in nhóm PG
-    if (auth.user.role === 'guest') {
+    if (auth.user.role === 'guest' || auth.user.role === 'pg_manager') {
       if (r2Key.startsWith('posts/') || r2Key.startsWith('orders/')) {
         return new Response('Forbidden', { status: 403 });
       }

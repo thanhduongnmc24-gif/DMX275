@@ -128,7 +128,7 @@ export async function listEligibleStaffUsers(env) {
       label: formatUserLabel(u),
       role: resolveEffectiveRole(u),
     }))
-    .filter((u) => u.role !== 'guest');
+    .filter((u) => u.role !== 'guest' && u.role !== 'pg_manager');
 }
 
 export async function getConfiguredOrderHandlers(env) {

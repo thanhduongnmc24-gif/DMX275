@@ -220,7 +220,7 @@ function enterApp() {
 
   const isAdmin = state.user.role === 'admin';
   const isManager = state.user.role === 'manager';
-  const isGuest = state.user.role === 'guest';
+  const isGuest = state.user.role === 'guest' || state.user.role === 'pg_manager';
   const canViewMap = isAdmin || isManager;
   const canPost = isAdmin || isManager || (state.user.role === 'user' && state.user.can_post === 1);
 
@@ -289,7 +289,7 @@ function showView(viewId) {
 async function handleRoute() {
   if (!state.user) return;
   closeDrawer();
-  const isGuest = state.user.role === 'guest';
+  const isGuest = state.user.role === 'guest' || state.user.role === 'pg_manager';
   const hash = window.location.hash || (isGuest ? '#pg-schedule' : '#home');
 
   // Chặn hoàn toàn mọi route nội bộ đối với tài khoản Khách (PG)
@@ -741,6 +741,7 @@ async function loadAdminDashboard() {
 function roleDisplayLabel(role) {
   if (role === 'admin') return 'Admin';
   if (role === 'manager') return 'Quản trị viên';
+  if (role === 'pg_manager') return 'Quản lý PG';
   if (role === 'guest') return 'Khách (PG)';
   return 'Nhân viên';
 }
@@ -755,13 +756,15 @@ function renderUsersTable(users) {
           ? 'Toàn quyền'
           : u.role === 'manager'
           ? 'Bản đồ khu vực & Đăng bài (không xóa NV/Coupon)'
+          : u.role === 'pg_manager'
+          ? 'PG + Check-in + Khóa/sửa lịch PG'
           : u.role === 'guest'
           ? 'Chỉ PG + Check-in'
           : u.can_post === 1
           ? 'Đăng bài & dán lịch NV'
           : 'Chỉ xem';
       const roleTagClass =
-        u.role === 'guest' ? 'tag-guest' : u.role === 'manager' ? 'tag-manager' : u.role === 'admin' ? 'tag-admin' : '';
+        u.role === 'guest' || u.role === 'pg_manager' ? 'tag-guest' : u.role === 'manager' ? 'tag-manager' : u.role === 'admin' ? 'tag-admin' : '';
       return `
         <tr>
           <td><strong>${escapeHtml(u.username)}</strong></td>
@@ -827,16 +830,16 @@ function renderUsersTable(users) {
           showToast(`Đã đổi mật khẩu cho ${btn.dataset.name}. Phiên cũ đã được đăng xuất.`);
         } else if (act === 'change-role') {
           const cur = btn.dataset.role;
-          const defaultChoice = cur === 'user' ? '1' : cur === 'manager' ? '2' : cur === 'guest' ? '3' : '4';
+          const defaultChoice = cur === 'user' ? '1' : cur === 'manager' ? '2' : cur === 'guest' ? '3' : cur === 'pg_manager' ? '4' : '5';
           const choice = prompt(
-            `Chọn loại tài khoản mới cho "${btn.dataset.name}" (hiện tại: ${roleDisplayLabel(cur)}):\n1 = Tài khoản thường (Nhân viên)\n2 = Quản trị viên (Xem bản đồ khu vực, đối thủ...; không xóa NV / không thêm-xóa Coupon)\n3 = Tài khoản khách (PG)\n4 = Admin (Toàn quyền)`,
+            `Chọn loại tài khoản mới cho "${btn.dataset.name}" (hiện tại: ${roleDisplayLabel(cur)}):\n1 = Tài khoản thường (Nhân viên)\n2 = Quản trị viên (Xem bản đồ khu vực, đối thủ...)\n3 = Tài khoản khách (PG)\n4 = Quản lý PG (Khóa/mở đăng ký & sửa lịch PG)\n5 = Admin (Toàn quyền)`,
             defaultChoice
           );
           if (!choice) return;
-          const map = { '1': 'user', '2': 'manager', '3': 'guest', '4': 'admin' };
+          const map = { '1': 'user', '2': 'manager', '3': 'guest', '4': 'pg_manager', '5': 'admin' };
           const nextRole = map[choice.trim()];
           if (!nextRole) {
-            showToast('Hãy nhập 1, 2, 3 hoặc 4.');
+            showToast('Hãy nhập 1, 2, 3, 4 hoặc 5.');
             return;
           }
           await apiFetch(`/api/admin/users/${id}`, {
@@ -1245,7 +1248,7 @@ $('nav-settings').addEventListener('click', () => {
   syncThemePickerUI(getSavedTheme());
   $('marquee-input').value = state.marqueeText;
   $('settings-modal').classList.remove('hidden');
-  if (state.user && state.user.role !== 'guest') {
+  if (state.user && state.user.role !== 'guest' && state.user.role !== 'pg_manager') {
     refreshPushUI();
     syncExpiredCouponUI();
   }
@@ -1277,8 +1280,9 @@ $('btn-settings-change-pass')?.addEventListener('click', () => {
   $('password-modal').classList.remove('hidden');
 });
 $('new-role')?.addEventListener('change', () => {
-  const wrap = $('new-can-post-wrap');
-  if (wrap) wrap.classList.toggle('hidden', $('new-role').value !== 'user');
+  const roleVal = $('new-role').value;
+  $('new-can-post-wrap')?.classList.toggle('hidden', roleVal !== 'user');
+  $('new-pg-role-wrap')?.classList.toggle('hidden', roleVal !== 'guest');
 });
 $('nav-admin').addEventListener('click', () => {
   closeDrawer();
@@ -1393,12 +1397,13 @@ $('create-user-form').addEventListener('submit', async (e) => {
         username: $('new-username').value.trim(),
         display_name: $('new-display-name').value.trim(),
         password: $('new-password').value,
-        role: $('new-role').value,
+        role: $('new-role').value === 'guest' && $('new-pg-manager')?.value === '1' ? 'pg_manager' : $('new-role').value,
         can_post: Number($('new-can-post').value),
       }),
     });
     e.target.reset();
     $('new-can-post-wrap')?.classList.remove('hidden');
+    $('new-pg-role-wrap')?.classList.add('hidden');
     showToast('Đã tạo tài khoản mới thành công.');
     await loadAdminDashboard();
   } catch (err) {

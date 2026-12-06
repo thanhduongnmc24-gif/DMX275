@@ -18,7 +18,7 @@ export async function onRequestGet(context) {
   if (auth.error) return auth.error;
 
   // Tài khoản Khách (PG) không đọc cài đặt nội bộ (dòng chữ chạy thông báo nội bộ, cấu hình coupon)
-  if (auth.user.role === 'guest') {
+  if (auth.user.role === 'guest' || auth.user.role === 'pg_manager') {
     return jsonResponse({
       marquee_text: 'DMX275 • Cổng Đăng Ký Lịch & Check-in PG',
       show_expired_coupons: false,

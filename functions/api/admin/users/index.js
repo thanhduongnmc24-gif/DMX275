@@ -23,7 +23,8 @@ export async function onRequestGet(context) {
        CASE
          WHEN u.role = 'admin' THEN 0
          WHEN u.role = 'manager' OR u.account_type = 'manager' THEN 1
-         WHEN u.role = 'guest' OR u.account_type = 'guest' THEN 3
+         WHEN u.account_type = 'pg_manager' THEN 3
+         WHEN u.role = 'guest' OR u.account_type = 'guest' THEN 4
          ELSE 2
        END,
        u.created_at DESC`
@@ -53,6 +54,8 @@ export async function onRequestPost(context) {
       ? 'admin'
       : body?.role === 'manager'
       ? 'manager'
+      : body?.role === 'pg_manager'
+      ? 'pg_manager'
       : body?.role === 'guest'
       ? 'guest'
       : 'user';

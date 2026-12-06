@@ -46,7 +46,7 @@ export async function onRequestPatch(context) {
       : existing.display_name;
 
   const desiredRole =
-    body.role === 'admin' || body.role === 'manager' || body.role === 'user' || body.role === 'guest'
+    body.role === 'admin' || body.role === 'manager' || body.role === 'user' || body.role === 'guest' || body.role === 'pg_manager'
       ? body.role
       : currentRole;
 
@@ -115,7 +115,7 @@ export async function onRequestPatch(context) {
   }
 
   // Nếu chuyển xuống Khách (PG) hoặc khóa tài khoản -> xóa push subscription để không nhận thông báo bài viết nội bộ
-  if (mapped.effectiveRole === 'guest' || isActive === 0) {
+  if (mapped.effectiveRole === 'guest' || mapped.effectiveRole === 'pg_manager' || isActive === 0) {
     await env.DB.prepare('DELETE FROM push_subscriptions WHERE user_id = ?')
       .bind(targetId)
       .run()

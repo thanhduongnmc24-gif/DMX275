@@ -431,14 +431,22 @@
 
       <!-- View: Đăng ký ca & Lịch tổng PG (Admin, Nhân viên & Khách PG đều dùng được) -->
       <section id="view-pg-schedule" class="view-section hidden">
-        <div class="coupon-tabs" id="pg-subtabs">
-          <button type="button" class="coupon-tab active" data-pgtab="register">🗓️ Đăng ký ca PG</button>
-          <button type="button" class="coupon-tab" data-pgtab="team">👥 Lịch tổng PG (<span id="pg-total-badge">0</span>)</button>
-          <button type="button" class="coupon-tab hidden" data-pgtab="manage" id="pg-tab-manage">⚙️ Danh sách PG</button>
+        <div class="ord-subtabs" id="pg-subtabs">
+          <button type="button" class="ord-subtab active" data-pgtab="register"><span>🗓️ Đăng ký</span></button>
+          <button type="button" class="ord-subtab" data-pgtab="team"><span>👥 Lịch tổng (<span id="pg-total-badge">0</span>)</span></button>
+          <button type="button" class="ord-subtab hidden" data-pgtab="manage" id="pg-tab-manage"><span>⚙️ DS PG</span></button>
         </div>
 
         <!-- Sub-tab 1: Đăng ký ca PG -->
         <div id="pg-panel-register">
+          <div id="pg-lock-bar" class="pg-lock-bar hidden">
+            <div class="pg-lock-bar-info">
+              <strong id="pg-lock-bar-title">🔓 Đang mở đăng ký lịch PG</strong>
+              <span class="muted" id="pg-lock-bar-desc">PG có thể tự đăng ký và sửa lịch làm việc.</span>
+            </div>
+            <button type="button" class="btn btn-sm btn-danger-outline" id="btn-pg-toggle-lock">🔒 Khóa đăng ký</button>
+          </div>
+          <div id="pg-lock-banner" class="alert alert-error hidden" style="margin-bottom:12px"></div>
           <div id="pg-reg-alert" class="alert hidden" style="margin-bottom:12px"></div>
           <div class="admin-card">
             <div class="admin-card-head">
@@ -1155,6 +1163,13 @@
               <select id="new-can-post">
                 <option value="1">Được đăng bài &amp; dán lịch NV</option>
                 <option value="0">Chỉ được xem</option>
+              </select>
+            </div>
+            <div class="field hidden" id="new-pg-role-wrap">
+              <label for="new-pg-manager">Quyền tài khoản PG</label>
+              <select id="new-pg-manager">
+                <option value="0">Khách (PG) thường</option>
+                <option value="1">Quản lý PG (Khóa / mở đăng ký &amp; sửa lịch PG)</option>
               </select>
             </div>
             <div class="field field-submit">

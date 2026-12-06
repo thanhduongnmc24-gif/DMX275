@@ -28,7 +28,7 @@ export async function onRequestGet(context) {
   if (auth.error) return auth.error;
 
   await ensurePGAndCheckinTables(env);
-  const isGuest = auth.user.role === 'guest';
+  const isGuest = auth.user.role === 'guest' || auth.user.role === 'pg_manager';
 
   const { results: pgRows } = await env.DB.prepare(
     'SELECT id, name, department FROM pg_staff WHERE is_active = 1 ORDER BY sort_order ASC, id ASC'
@@ -138,7 +138,7 @@ export async function onRequestPost(context) {
     return jsonResponse({ error: 'Dữ liệu check-in phải là multipart/form-data.' }, 400);
   }
 
-  const isGuest = auth.user.role === 'guest';
+  const isGuest = auth.user.role === 'guest' || auth.user.role === 'pg_manager';
   const rawNhom = String(formData.get('nhom') || 'PG').trim().toUpperCase();
   const nhom = isGuest ? 'PG' : rawNhom === 'NV' ? 'NV' : 'PG';
 

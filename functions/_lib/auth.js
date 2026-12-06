@@ -200,10 +200,15 @@ export function jsonResponse(data, status = 200, extraHeaders = {}) {
  * - 'guest'  : Tài khoản khách (PG)
  * Tương thích ngược với bảng users D1 cũ có CHECK (role IN ('admin', 'user')) hoặc CHECK (role IN ('admin', 'user', 'guest')).
  */
+export function isGuestLikeRole(role) {
+  return role === 'guest' || role === 'pg_manager';
+}
+
 export function resolveEffectiveRole(row) {
   if (!row) return 'guest';
   if (row.role === 'admin') return 'admin';
   if (row.role === 'manager' || row.account_type === 'manager') return 'manager';
+  if (row.account_type === 'pg_manager' || row.role === 'pg_manager') return 'pg_manager';
   if (row.role === 'guest' || row.account_type === 'guest') return 'guest';
   return 'user';
 }
@@ -218,7 +223,7 @@ export function formatPublicUser(row) {
     can_post:
       role === 'admin' || role === 'manager'
         ? 1
-        : role === 'guest'
+        : isGuestLikeRole(role)
         ? 0
         : Number(row.can_post) === 1
         ? 1
@@ -280,6 +285,14 @@ export async function mapRoleForStorage(env, desiredRole, desiredCanPost) {
       accountType: 'manager',
       canPost: 1,
       effectiveRole: 'manager',
+    };
+  }
+  if (desiredRole === 'pg_manager') {
+    return {
+      dbRole: schema.supportsGuestInRoleCheck ? 'guest' : 'user',
+      accountType: 'pg_manager',
+      canPost: 0,
+      effectiveRole: 'pg_manager',
     };
   }
   if (desiredRole === 'guest') {
@@ -428,7 +441,7 @@ export async function requireAuth(request, env) {
 export async function requireStaff(request, env) {
   const auth = await requireAuth(request, env);
   if (auth.error) return auth;
-  if (auth.user.role === 'guest') {
+  if (isGuestLikeRole(auth.user.role)) {
     return {
       error: jsonResponse(
         { error: 'Tài khoản Khách (PG) chỉ được phép truy cập mục Đăng ký lịch PG, Check-in và Cài đặt giao diện.' },

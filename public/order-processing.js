@@ -353,7 +353,7 @@
   }
 
   async function loadOrdersData(silent = false) {
-    if (!state.user || state.user.role === 'guest') return;
+    if (!state.user || state.user.role === 'guest' || state.user.role === 'pg_manager') return;
     if (ordState.loading) return;
     ordState.loading = true;
     try {
@@ -750,7 +750,7 @@
   }
 
   async function refreshOrdersBadge() {
-    if (!state.user || state.user.role === 'guest') {
+    if (!state.user || state.user.role === 'guest' || state.user.role === 'pg_manager') {
       updateNavOrdersBadge(0);
       return;
     }
